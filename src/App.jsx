@@ -3,6 +3,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
 import {
   Archive,
+  Bomb,
   BookOpen,
   Compass,
   ExternalLink,
@@ -451,12 +452,11 @@ export default function App() {
               Hoje
             </button>
             <button
-              className={`nav-btn ${tab === 'family' ? 'active' : ''}`}
+              className={`nav-btn nav-btn-bomba ${tab === 'family' ? 'active' : ''}`}
               onClick={() => navigateTab('family')}
             >
-              <MinimalistBombIcon size={17} />
+              <Bomb size={16} />
               Bomba
-              <span className="nav-novo-pill">Novo</span>
             </button>
             <button
               className={`nav-btn ${tab === 'leagues' ? 'active' : ''}`}

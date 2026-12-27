@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MinimalistBombIcon } from './VoltinhaArt.jsx';
+import { Bomb } from 'lucide-react';
 
 const PIXEL_DEBRIS = [
   { dx: '-42vw', dy: '-26vh', rot: '-220deg', color: '#FFD21E', size: 18, delay: 0 },
@@ -134,14 +134,7 @@ export default function BombFabOverlay({ onLaunch, soundEnabled = true }) {
           aria-label="Jogar Bomba Voltinha (Novo modo)"
           title="💣 Novo: Jogar Bomba Voltinha!"
         >
-          <img
-            src="/images/sprites/ico_bomb.png"
-            alt=""
-            width={32}
-            height={32}
-            className="pt-pixel-sprite bomb-pixel-svg"
-            aria-hidden="true"
-          />
+          <Bomb size={26} strokeWidth={2.2} className="bomb-pixel-svg" aria-hidden="true" />
 
           {!explosion && <span className="bomb-fab-badge">NOVO</span>}
         </button>

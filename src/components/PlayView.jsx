@@ -95,6 +95,42 @@ function clearInProgressRun(journeyId) {
   } catch {}
 }
 
+const Q_DEADLINE_KEY = 'voltinha_q_deadline_v1';
+
+function loadQuestionDeadline(journeyId, qIdx) {
+  if (!journeyId || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(Q_DEADLINE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || data.journeyId !== journeyId || data.qIdx !== qIdx) return null;
+    const deadlineMs = Number(data.deadlineMs);
+    const savedAt = Number(data.savedAt || 0);
+    // Expire stale deadlines older than 10 minutes
+    if (!Number.isFinite(deadlineMs) || Date.now() - savedAt > 10 * 60 * 1000) return null;
+    return deadlineMs;
+  } catch {
+    return null;
+  }
+}
+
+function saveQuestionDeadline(journeyId, qIdx, deadlineMs) {
+  if (!journeyId || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      Q_DEADLINE_KEY,
+      JSON.stringify({ journeyId, qIdx, deadlineMs, savedAt: Date.now() })
+    );
+  } catch {}
+}
+
+function clearQuestionDeadline() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(Q_DEADLINE_KEY);
+  } catch {}
+}
+
 function formatCountdown(sec) {
   const s = Math.max(0, Math.floor(sec));
   const h = String(Math.floor(s / 3600)).padStart(2, '0');
@@ -165,7 +201,6 @@ export default function PlayView({
   }, [msUntilMidnight]);
   const [qIndex, setQIndex] = useState(0);
   const [timeLeft, setTimeLeft] = useState(questionSeconds);
-  const [tabHidden, setTabHidden] = useState(false);
   const [interruptedRun, setInterruptedRun] = useState(() =>
     !existingRun ? loadInProgressRun(journey?.id) : null
   );
@@ -191,13 +226,9 @@ export default function PlayView({
   const [lynxModalData, setLynxModalData] = useState(null);
 
   const inputRef = useRef(null);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const onVis = () => setTabHidden(Boolean(document.hidden));
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, []);
+  const deadlineRef = useRef(null);
+  const submitPauseStartRef = useRef(null);
+  const timedOutKeyRef = useRef('');
 
   useEffect(() => {
     if (existingRun) {
@@ -206,6 +237,7 @@ export default function PlayView({
       setSavedToAccount(true);
       setInterruptedRun(null);
       clearInProgressRun(journey?.id);
+      clearQuestionDeadline();
     } else {
       const saved = loadInProgressRun(journey?.id);
       const qCount = journey?.questions?.length || 7;
@@ -219,6 +251,7 @@ export default function PlayView({
         setQIndex(qCount - 1);
         setInterruptedRun(null);
         clearInProgressRun(journey?.id);
+        clearQuestionDeadline();
         setPhase('summary');
         setSavedToAccount(false);
         if (user) {
@@ -258,15 +291,83 @@ export default function PlayView({
     }
   }, [journey?.id, phase, answers, existingRun]);
 
+  // Initialize or restore wall-clock deadline when entering a timed question
   useEffect(() => {
-    if (phase !== 'playing' || !timerEnabled || tabHidden || submitting) return;
-    if (timeLeft <= 0) {
-      handleTimeout();
+    if (phase !== 'playing' || !timerEnabled || !journey?.id) {
+      deadlineRef.current = null;
+      submitPauseStartRef.current = null;
+      if (phase === 'reveal_q' || phase === 'summary') {
+        clearQuestionDeadline();
+      }
       return;
     }
-    const id = setTimeout(() => setTimeLeft((t) => Math.max(0, Number((t - 0.25).toFixed(2)))), 250);
-    return () => clearTimeout(id);
-  }, [phase, timerEnabled, timeLeft, tabHidden, submitting]);
+    const existingDeadline = loadQuestionDeadline(journey.id, qIndex);
+    const deadlineMs = existingDeadline ?? Date.now() + questionSeconds * 1000;
+    deadlineRef.current = deadlineMs;
+    saveQuestionDeadline(journey.id, qIndex, deadlineMs);
+    timedOutKeyRef.current = '';
+    setTimeLeft(Math.max(0, Number(((deadlineMs - Date.now()) / 1000).toFixed(2))));
+  }, [phase, timerEnabled, journey?.id, qIndex, questionSeconds]);
+
+  // Pause wall-clock ONLY during active server/AI Judge validation so honest players aren't penalized
+  useEffect(() => {
+    if (phase !== 'playing' || !timerEnabled || !deadlineRef.current) {
+      submitPauseStartRef.current = null;
+      return;
+    }
+    if (submitting) {
+      if (!submitPauseStartRef.current) {
+        submitPauseStartRef.current = Date.now();
+      }
+    } else if (submitPauseStartRef.current) {
+      const pausedMs = Math.max(0, Date.now() - submitPauseStartRef.current);
+      submitPauseStartRef.current = null;
+      deadlineRef.current += pausedMs;
+      if (journey?.id) {
+        saveQuestionDeadline(journey.id, qIndex, deadlineRef.current);
+      }
+    }
+  }, [submitting, phase, timerEnabled, journey?.id, qIndex]);
+
+  // Wall-clock countdown: keeps ticking even when the user switches tabs/apps to Google
+  useEffect(() => {
+    if (phase !== 'playing' || !timerEnabled || submitting || !journey?.id) return undefined;
+
+    const tick = () => {
+      if (!deadlineRef.current) return;
+      const remaining = Math.max(0, (deadlineRef.current - Date.now()) / 1000);
+      if (remaining <= 0) {
+        const key = `${journey.id}:${qIndex}`;
+        if (timedOutKeyRef.current !== key) {
+          timedOutKeyRef.current = key;
+          clearQuestionDeadline();
+          setTimeLeft(0);
+          handleTimeout();
+        }
+        return;
+      }
+      setTimeLeft(Number(remaining.toFixed(2)));
+    };
+
+    tick();
+    const id = setInterval(tick, 150);
+    const onResume = () => tick();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onResume);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onResume);
+    }
+    return () => {
+      clearInterval(id);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onResume);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onResume);
+      }
+    };
+  }, [phase, timerEnabled, submitting, journey?.id, qIndex]);
 
   useEffect(() => {
     const active = phase === 'playing' || phase === 'reveal_q';
@@ -338,6 +439,7 @@ export default function PlayView({
 
   function startJourney() {
     clearInProgressRun(journey?.id);
+    clearQuestionDeadline();
     setInterruptedRun(null);
     setAnswers([]);
     setQIndex(0);

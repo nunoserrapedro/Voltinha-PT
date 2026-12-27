@@ -6404,7 +6404,7 @@ body.bomb-screen-shake {
   --terracotta: #e8502b;
   --terracotta-dark: #c93e1d;
   --terracotta-soft: rgba(232, 80, 43, 0.1);
-  --azulejo: #0b6fd3;
+  --azulejo: #1c5ca9;
   --azulejo-soft: rgba(11, 111, 211, 0.1);
   --ochre: #ffc22e;
   --ochre-soft: rgba(255, 194, 46, 0.18);
@@ -6472,10 +6472,9 @@ body.bomb-screen-shake {
   border-top: 1px solid #eae4d9 !important;
 }
 
-/* Terracotta on ALL active states (tabs, toggles, primary CTAs) */
+/* Terracotta on mobile bottom nav active states */
 .mobile-nav-btn.active,
-[data-theme='board'] .mobile-nav-btn.active,
-.nav-btn.active {
+[data-theme='board'] .mobile-nav-btn.active {
   color: #e8502b !important;
 }
 
@@ -7599,14 +7598,17 @@ body {
   width: 54px !important;
   height: 54px !important;
   border-radius: 999px !important;
-  background: #1b5eb1 !important;
+  background: #e8502b !important;
+  color: #ffffff !important;
   border: 2.5px solid #fffbf4 !important;
-  box-shadow: 0 8px 20px rgba(27, 94, 177, 0.34), 0 2px 6px rgba(22, 22, 29, 0.14) !important;
+  box-shadow: 0 8px 20px rgba(232, 80, 43, 0.36), 0 2px 6px rgba(22, 22, 29, 0.14) !important;
 }
 
 [data-theme='dark'] .bomb-fab-btn {
+  background: #e8502b !important;
+  color: #ffffff !important;
   border-color: #31314d !important;
-  box-shadow: 0 8px 22px rgba(27, 94, 177, 0.42), 0 0 0 1px rgba(107, 181, 255, 0.28) !important;
+  box-shadow: 0 8px 22px rgba(232, 80, 43, 0.42), 0 0 0 1px rgba(255, 130, 96, 0.32) !important;
 }
 
 .bomb-fab-badge {
@@ -9326,10 +9328,37 @@ button:focus:not(:focus-visible) {
 
 .mobile-nav-btn.active,
 [data-theme='board'] .mobile-nav-btn.active,
-[data-theme='dark'] .mobile-nav-btn.active,
-.nav-btn.active,
-[data-theme='dark'] .nav-btn.active {
+[data-theme='dark'] .mobile-nav-btn.active {
   color: #e8502b !important;
+}
+
+.nav-btn {
+  border-radius: 999px;
+  padding: 0.48rem 0.9rem;
+}
+
+.nav-btn.active {
+  background: #1c5ca9 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(28, 92, 169, 0.24);
+}
+
+[data-theme='dark'] .nav-btn.active {
+  background: #2563b8 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 10px rgba(37, 99, 184, 0.32);
+}
+
+.nav-btn.active svg {
+  color: #ffffff !important;
+}
+
+.nav-btn-bomba:not(.active) svg {
+  color: #e8502b;
+}
+
+[data-theme='dark'] .nav-btn-bomba:not(.active) svg {
+  color: #ff6b45;
 }
 
 .mobile-nav-btn.active::before,
