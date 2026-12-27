@@ -5683,7 +5683,7 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
         nickname: lb.nickname || 'Convidado',
         isGuest: true,
         division: isSub15Only ? 'sub15' : 'classic',
-        journeyId: isSub15Only ? 'Voltinha Jovem' : 'Voltinha Clássica',
+        journeyId: isSub15Only ? 'Voltinha Júnior' : 'Voltinha Clássica',
         totalKm: isSub15Only ? lb.sub15TodayKm || lb.sub15AllTimeKm || 0 : lb.todayKm || lb.allTimeKm || 0,
         hits: null,
         timerOff: false,
@@ -5853,17 +5853,17 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
         rank: 3,
         tone: 'warn',
         badge: '🟡 Oportunidade Sub-15',
-        title: 'Voltinha Jovem ainda com grande potencial por explorar',
-        evidence: `Clássico: ${divisionSummary.classic.uniquePlayers} jogadores vs Voltinha Jovem: ${divisionSummary.sub15.uniquePlayers} jogadores (${divisionSummary.sub15.totalRuns} jogos).`,
-        soWhat: 'Com a ortografia relaxada e o Ranking Jovem corrigido, partilha o modo Jovem com pais e grupos de escola — é um público com altíssima partilha boca-a-boca.',
+        title: 'Voltinha Júnior ainda com grande potencial por explorar',
+        evidence: `Clássico: ${divisionSummary.classic.uniquePlayers} jogadores vs Voltinha Júnior: ${divisionSummary.sub15.uniquePlayers} jogadores (${divisionSummary.sub15.totalRuns} jogos).`,
+        soWhat: 'Com a ortografia relaxada e o Ranking Júnior corrigido, partilha o modo Júnior com pais e grupos de escola — é um público com altíssima partilha boca-a-boca.',
       });
     } else {
       topInsights.push({
         rank: 3,
         tone: 'good',
         badge: '🟢 Efeito família',
-        title: 'Voltinha Clássico + Jovem a crescer em conjunto',
-        evidence: `Clássico (${divisionSummary.classic.uniquePlayers} jog.) + Jovem (${divisionSummary.sub15.uniquePlayers} jog.) + ${divisionSummary.specials.totalRuns} jogos em packs especiais.`,
+        title: 'Voltinha Clássico + Júnior a crescer em conjunto',
+        evidence: `Clássico (${divisionSummary.classic.uniquePlayers} jog.) + Júnior (${divisionSummary.sub15.uniquePlayers} jog.) + ${divisionSummary.specials.totalRuns} jogos em packs especiais.`,
         soWhat: 'Mantém 1 pack especial temático por mês (ex.: Carnaval, Futebol, Verão) para reativar jogadores e gerar picos em salas de grupo.',
       });
     }

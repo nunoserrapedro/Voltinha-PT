@@ -12,12 +12,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-01',
     number: 1,
-    badgeLabel: '🎒 Jovem #01',
+    badgeLabel: '🎒 Júnior #01',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-20',
     routeId: 'lisboa-porto',
-    theme: 'Rota dos Descobridores (Jovem)',
+    theme: 'Rota dos Descobridores (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -471,12 +471,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-02',
     number: 2,
-    badgeLabel: '🎒 Jovem #02',
+    badgeLabel: '🎒 Júnior #02',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-21',
     routeId: 'acores-madeira',
-    theme: 'Aventura nas Ilhas (Jovem)',
+    theme: 'Aventura nas Ilhas (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -854,12 +854,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-03',
     number: 3,
-    badgeLabel: '🎒 Jovem #03',
+    badgeLabel: '🎒 Júnior #03',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-22',
     routeId: 'n2-norte-sul',
-    theme: 'Estrada dos Castelos (Jovem)',
+    theme: 'Estrada dos Castelos (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -1237,12 +1237,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-04',
     number: 4,
-    badgeLabel: '🎒 Jovem #04',
+    badgeLabel: '🎒 Júnior #04',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-23',
     routeId: 'douro',
-    theme: 'Viagem pelos Rios e Serras (Jovem)',
+    theme: 'Viagem pelos Rios e Serras (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -1590,12 +1590,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-05',
     number: 5,
-    badgeLabel: '🎒 Jovem #05',
+    badgeLabel: '🎒 Júnior #05',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-24',
     routeId: 'costa-vicentina',
-    theme: 'Rota das Praias e Faróis (Jovem)',
+    theme: 'Rota das Praias e Faróis (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -1967,12 +1967,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-06',
     number: 6,
-    badgeLabel: '🎒 Jovem #06',
+    badgeLabel: '🎒 Júnior #06',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-25',
     routeId: 'alentejo',
-    theme: 'Exploradores de Portugal (Jovem)',
+    theme: 'Exploradores de Portugal (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -2300,12 +2300,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-07',
     number: 7,
-    badgeLabel: '🎒 Jovem #07',
+    badgeLabel: '🎒 Júnior #07',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-26',
     routeId: 'minho',
-    theme: 'Grande Voltinha Júnior (Jovem)',
+    theme: 'Grande Voltinha (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -2603,12 +2603,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-08',
     number: 8,
-    badgeLabel: '🎒 Jovem #08',
+    badgeLabel: '🎒 Júnior #08',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-27',
     routeId: 'lisboa-porto',
-    theme: 'Festival, Moda & Gaming (Jovem)',
+    theme: 'Festival, Moda & Gaming (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -3015,12 +3015,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-09',
     number: 9,
-    badgeLabel: '🎒 Jovem #09',
+    badgeLabel: '🎒 Júnior #09',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-28',
     routeId: 'costa-vicentina',
-    theme: 'Palcos, Moda & Espaço (Jovem)',
+    theme: 'Palcos, Moda & Espaço (Júnior)',
     isAbroad: false,
     questions: [
       {
@@ -3424,12 +3424,12 @@ export const SUB15_JOURNEYS = [
   {
     id: 'sub15-10',
     number: 10,
-    badgeLabel: '🎒 Jovem #10',
+    badgeLabel: '🎒 Júnior #10',
     isSpecial: false,
     isSub15: true,
     dateStr: '2026-12-29',
     routeId: 'douro',
-    theme: 'Ritmos, Estilo & Mundo (Jovem)',
+    theme: 'Ritmos, Estilo & Mundo (Júnior)',
     isAbroad: false,
     questions: [
       {

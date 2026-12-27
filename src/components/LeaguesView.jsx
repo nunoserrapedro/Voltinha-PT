@@ -1057,7 +1057,7 @@ export default function LeaguesView({
               className={`mode-toggle-btn sub15 ${rankingDivision === 'sub15' ? 'active' : ''}`}
               onClick={() => setRankingDivision('sub15')}
             >
-              <SheepJovemIcon size={20} /> Ranking Jovem
+              <SheepJovemIcon size={20} /> Ranking Júnior
             </button>
           </div>
 
@@ -1095,7 +1095,7 @@ export default function LeaguesView({
                   all: 'Geral',
                   streak: 'de Séries',
                 };
-                const divPrefix = rankingDivision === 'sub15' ? '⚡ Ranking Jovem' : '🏆 Ranking';
+                const divPrefix = rankingDivision === 'sub15' ? '⚡ Ranking Júnior' : '🏆 Ranking';
                 const pTitle = periodTitles[period] || 'de Hoje';
                 const top5Lines = sortedGlobal
                   .slice(0, 5)

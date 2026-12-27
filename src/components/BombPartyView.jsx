@@ -716,7 +716,7 @@ export default function BombPartyView({ initialCode = '', profile }) {
                   onClick={() => setDivision('sub15')}
                 >
                   <SheepJovemIcon size={19} />
-                  Jovem
+                  Júnior
                 </button>
                 <button
                   type="button"
@@ -767,7 +767,7 @@ export default function BombPartyView({ initialCode = '', profile }) {
   // ==========================
   const inviteUrl = `https://voltinha.pt/?bomba=${room.code}`;
   const waInviteHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-    `💣 Entra na minha Bomba Voltinha (${room.division === 'sub15' ? 'Jovem' : 'Clássico'})!\nCódigo: ${room.code}\n${inviteUrl}`
+    `💣 Entra na minha Bomba Voltinha (${room.division === 'sub15' ? 'Júnior' : 'Clássico'})!\nCódigo: ${room.code}\n${inviteUrl}`
   )}`;
 
   if (room.status === 'lobby') {
@@ -776,7 +776,7 @@ export default function BombPartyView({ initialCode = '', profile }) {
         <div className="row-between" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
           <span className="category-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
             <MinimalistBombIcon size={32} className="bomb-inline-sprite" />
-            <span>SALA BOMBA · {room.division === 'sub15' ? 'JOVEM' : 'CLÁSSICO'}</span>
+            <span>SALA BOMBA · {room.division === 'sub15' ? 'JÚNIOR' : 'CLÁSSICO'}</span>
           </span>
           <div className="row" style={{ gap: '0.55rem' }}>
             <button

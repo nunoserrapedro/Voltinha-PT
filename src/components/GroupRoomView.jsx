@@ -120,9 +120,9 @@ export default function GroupRoomView({
         if (sub15Map.has(j.id)) continue;
         sub15Map.set(j.id, {
           id: j.id,
-          title: `⚡ ${j.theme || j.badgeLabel || `Voltinha Jovem #${j.number}`}`,
-          subtitle: `${(j.badgeLabel || `Jovem #${j.number}`).replace('🎒 ', '⚡ ')} · ${j.routeName || 'Jovem'}`,
-          badge: 'Jovem',
+          title: `⚡ ${String(j.theme || j.badgeLabel || `Voltinha Júnior #${j.number}`).replace(/\bJovem\b/gi, 'Júnior')}`,
+          subtitle: `${String(j.badgeLabel || `Júnior #${j.number}`).replace(/\bJovem\b/gi, 'Júnior').replace('🎒 ', '⚡ ')} · ${j.routeName || 'Júnior'}`,
+          badge: 'Júnior',
         });
       } else {
         if (classicMap.has(j.id)) continue;
@@ -487,7 +487,7 @@ export default function GroupRoomView({
                     if (sub15Packs[0]) setSelectedJourneyId(sub15Packs[0].id);
                   }}
                 >
-                  <SheepJovemIcon size={20} /> Jovem
+                  <SheepJovemIcon size={20} /> Júnior
                 </button>
               </div>
               <div className="group-pack-list" style={{ maxHeight: showAllPacks ? '250px' : 'none' }}>
@@ -980,7 +980,7 @@ export default function GroupRoomView({
                 if (sub15Packs[0]) setNextRoundJourneyId(sub15Packs[0].id);
               }}
             >
-              <SheepJovemIcon size={20} /> Jovem
+              <SheepJovemIcon size={20} /> Júnior
             </button>
           </div>
 

@@ -762,23 +762,35 @@ export default function PlayView({
         )}
 
         <section className="home-hero-flat">
-          <div className="home-hero-head">
-            <span className="category-tag" style={{ display: 'inline-block', marginBottom: '0.3rem' }}>
-              {journey.badgeLabel ? journey.badgeLabel : `Voltinha #${numStr}`} · {journey.route?.dayLabel || 'Hoje'}
-            </span>
-            <h1 className="home-hero-title">
-              {journey.theme || journey.route?.name}
-            </h1>
-          </div>
+          {(() => {
+            const normJunior = (s) =>
+              String(s || '')
+                .replace(/\(\s*Jovem\s*\)/gi, '(Júnior)')
+                .replace(/\bJovem\b/gi, 'Júnior');
+            const displayBadge = journey.badgeLabel ? normJunior(journey.badgeLabel) : `Voltinha #${numStr}`;
+            const displayTheme = normJunior(journey.theme || journey.route?.name || '');
+            return (
+              <>
+                <div className="home-hero-head">
+                  <span className="category-tag" style={{ display: 'inline-block', marginBottom: '0.3rem' }}>
+                    {displayBadge} · {journey.route?.dayLabel || 'Hoje'}
+                  </span>
+                  <h1 className="home-hero-title">
+                    {displayTheme}
+                  </h1>
+                </div>
 
-          <PortugueseRoadScene
-            km={0}
-            routeName={journey.badgeLabel ? journey.badgeLabel : `Voltinha #${numStr}`}
-            stepLabel={journey.route?.dayLabel || 'Hoje'}
-            variant="hero-tall"
-            avatarId={avatarId}
-            onOpenGarage={onOpenGarage}
-          />
+                <PortugueseRoadScene
+                  km={0}
+                  routeName={displayBadge}
+                  stepLabel={journey.route?.dayLabel || 'Hoje'}
+                  variant="hero-tall"
+                  avatarId={avatarId}
+                  onOpenGarage={onOpenGarage}
+                />
+              </>
+            );
+          })()}
 
           <div className="home-hero-controls stack-md">
             {!isArchivePlay && !matchingChallenge && onChangeGameMode && (
@@ -799,7 +811,7 @@ export default function PlayView({
                   className={`mode-toggle-btn sub15 ${gameMode === 'sub15' ? 'active' : ''}`}
                   onClick={() => onChangeGameMode('sub15')}
                 >
-                  <SheepJovemIcon size={20} /> Jovem
+                  <SheepJovemIcon size={20} /> Júnior
                 </button>
               </div>
             )}
@@ -833,9 +845,9 @@ export default function PlayView({
                   {matchingChallenge
                     ? 'Aceitar desafio'
                     : isSub15
-                      ? 'Jogar Voltinha Jovem'
+                      ? 'Jogar Voltinha Júnior'
                       : journey.isSpecial
-                        ? `Jogar ${journey.badgeLabel || 'Especial'}`
+                        ? `Jogar ${String(journey.badgeLabel || 'Especial').replace(/\bJovem\b/gi, 'Júnior')}`
                         : 'Jogar hoje'}
                   <span aria-hidden="true">→</span>
                 </button>
@@ -1411,7 +1423,7 @@ export default function PlayView({
             {guestRankSaved ? (
               <div className="row-between" style={{ gap: '0.5rem' }}>
                 <span>
-                  No <strong>{isSub15 ? 'Ranking Jovem' : 'Ranking Geral'}</strong> como <strong>{guestRankSaved.nickname}</strong> ({guestRankSaved.todayKm} km)!
+                  No <strong>{isSub15 ? 'Ranking Júnior' : 'Ranking Geral'}</strong> como <strong>{guestRankSaved.nickname}</strong> ({guestRankSaved.todayKm} km)!
                 </span>
                 {onOpenRanking && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={onOpenRanking}>
@@ -1422,7 +1434,7 @@ export default function PlayView({
             ) : (
               <form onSubmit={handleGuestRankSubmit} className="stack-sm">
                 <div>
-                  <strong>{isSub15 ? 'Entra no Ranking Jovem (sem login)' : 'Entra no Ranking Geral (sem login)'}</strong>
+                  <strong>{isSub15 ? 'Entra no Ranking Júnior (sem login)' : 'Entra no Ranking Geral (sem login)'}</strong>
                 </div>
                 <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
                   <input
