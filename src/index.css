@@ -9015,22 +9015,59 @@ button:focus:not(:focus-visible) {
 .header-user-discrete {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 6px !important;
-  min-height: 34px !important;
-  padding: 4px 10px 4px 6px !important;
+  gap: 7px !important;
+  min-height: 36px !important;
+  padding: 3px 12px 3px 4px !important;
   border-radius: 999px !important;
-  border: 1px solid var(--border) !important;
+  border: 1px solid rgba(28, 92, 169, 0.18) !important;
   background: var(--surface) !important;
   color: var(--ink) !important;
-  font-size: 0.84rem !important;
+  font-size: 0.85rem !important;
   font-weight: 700 !important;
   cursor: pointer;
+  box-shadow: 0 1px 3px rgba(22, 22, 29, 0.05);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.header-user-discrete:hover {
+  border-color: rgba(28, 92, 169, 0.38) !important;
+  box-shadow: 0 2px 8px rgba(28, 92, 169, 0.12);
+}
+
+.header-user-avatar-chip {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 92, 169, 0.09);
+  border: 1px solid rgba(28, 92, 169, 0.16);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.header-user-vehicle-img {
+  width: 24px !important;
+  height: 24px !important;
+  object-fit: contain !important;
+  image-rendering: auto !important;
 }
 
 [data-theme='dark'] .header-user-discrete {
   background: #1d1d31 !important;
-  border-color: #343452 !important;
+  border-color: rgba(107, 181, 255, 0.24) !important;
   color: #f8f4ec !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+}
+
+[data-theme='dark'] .header-user-discrete:hover {
+  border-color: rgba(107, 181, 255, 0.48) !important;
+}
+
+[data-theme='dark'] .header-user-avatar-chip {
+  background: rgba(107, 181, 255, 0.14);
+  border-color: rgba(107, 181, 255, 0.26);
 }
 
 /* Home: flat hero, exactly 24px above title, edge-to-edge scene without frame or border-radius */

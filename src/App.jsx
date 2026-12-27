@@ -37,7 +37,7 @@ import GarageModal from './components/GarageModal.jsx';
 import { ArchiveView, MoreView } from './components/ArchiveAndGuideView.jsx';
 import LegalPages from './components/LegalPages.jsx';
 import { ANIMALS } from './data/animals.js';
-import { FaunaIcon, MinimalistBombIcon, VoltinhaLogoMark } from './components/VoltinhaArt.jsx';
+import { FaunaIcon, GarageVehicleSvg, MinimalistBombIcon, VoltinhaLogoMark } from './components/VoltinhaArt.jsx';
 import {
   VISUAL_THEMES,
   clearSyncedGuestRuns,
@@ -558,16 +558,16 @@ export default function App() {
               <button
                 className="header-user-btn header-user-discrete"
                 onClick={() => navigateTab('more')}
-                title={user.email || ''}
+                title={`A tua conta · ${user.email || ''}`}
               >
-                <img
-                  src="/images/sprites/ico_profile.png"
-                  alt=""
-                  width={20}
-                  height={20}
-                  className="pt-pixel-sprite header-micro-sprite"
-                  aria-hidden="true"
-                />
+                <span className="header-user-avatar-chip" aria-hidden="true">
+                  <GarageVehicleSvg
+                    id={garage.avatarId}
+                    width={26}
+                    height={26}
+                    className="header-user-vehicle-img"
+                  />
+                </span>
                 <span className="header-user-name">
                   {(profile?.nickname || user.displayName || 'Conta').split(' ')[0]}
                 </span>
