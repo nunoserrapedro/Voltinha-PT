@@ -1294,7 +1294,7 @@ export default function PlayView({
           ) : null}
           {rankPos !== null ? (
             <div className="summary-rank-line">
-              #{rankPos} de {totalPool} {isArchivePlay ? 'nesta voltinha' : 'jogadores hoje'}
+              #{rankPos} de {totalPool}
               {!isArchivePlay && midnightSec !== null ? ` · Próxima em ${formatCountdown(midnightSec)}` : ''}
             </div>
           ) : loadingReveal ? (

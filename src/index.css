@@ -9986,7 +9986,7 @@ button:focus:not(:focus-visible) {
 /* Boreen-inspired Results percentile headline + prominent Share CTA + Banter challenge */
 .summary-percentile-headline {
   font-size: 0.98rem;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink);
   margin-top: 0.15rem;
   line-height: 1.35;
@@ -10001,13 +10001,26 @@ button:focus:not(:focus-visible) {
   color: #6bb5ff;
 }
 
+.summary-hero-head .summary-rank-line {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  margin-top: 0.1rem;
+}
+
 .viral-share-hero-row {
   display: flex;
   align-items: stretch;
   gap: 0.55rem;
   width: 100%;
   max-width: 440px;
-  margin: 0.25rem auto 0.15rem;
+  margin: 0.35rem auto 0.5rem;
+}
+
+@media (max-width: 719px) {
+  .bomb-fab-wrap {
+    display: none !important;
+  }
 }
 
 .viral-share-hero-btn {
