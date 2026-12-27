@@ -9812,6 +9812,17 @@ button:focus:not(:focus-visible) {
 /* =========================================================================
    1-TAP DAILY PUSH OPT-IN BANNER (RESULTS)
    ========================================================================= */
+.results-accordions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.results-accordions-group > .card,
+.results-accordions-group .voltinha-accordion-card {
+  margin: 0 !important;
+}
+
 .reminder-card-wrap {
   display: flex;
   flex-direction: column;

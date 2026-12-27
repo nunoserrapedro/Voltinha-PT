@@ -1323,7 +1323,8 @@ export default function PlayView({
 
       </section>
 
-      <DailyReminderCard appConfig={appConfig} compact />
+      <div className="results-accordions-group">
+        <DailyReminderCard appConfig={appConfig} compact />
 
       {revealData?.whatPortugalSaid && (
         <details className="card voltinha-accordion voltinha-accordion-card">
@@ -1577,6 +1578,7 @@ export default function PlayView({
         )}
         </div>
       </details>
+      </div>
 
       <BicaSupportCard config={appConfig} compact />
       <AdSenseSlot config={appConfig} placement="results" />
