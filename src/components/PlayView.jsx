@@ -56,7 +56,7 @@ function loadInProgressRun(journeyId) {
       parsed?.journeyId !== journeyId ||
       !Array.isArray(parsed.answers) ||
       parsed.answers.length === 0 ||
-      parsed.answers.length >= 7
+      parsed.answers.length > 7
     ) {
       return null;
     }
@@ -73,7 +73,7 @@ function loadInProgressRun(journeyId) {
 function saveInProgressRun(journeyId, answers) {
   if (!journeyId || typeof localStorage === 'undefined') return;
   try {
-    if (!Array.isArray(answers) || answers.length === 0 || answers.length >= 7) {
+    if (!Array.isArray(answers) || answers.length === 0 || answers.length > 7) {
       localStorage.removeItem(IN_PROGRESS_KEY);
       return;
     }
@@ -207,15 +207,42 @@ export default function PlayView({
       setInterruptedRun(null);
       clearInProgressRun(journey?.id);
     } else {
-      setAnswers([]);
-      setQIndex(0);
       const saved = loadInProgressRun(journey?.id);
-      setInterruptedRun(saved);
-      const hasChallengeForThisJourney = Boolean(
-        activeChallenge && activeChallenge.journeyId === journey?.id
-      );
-      setPhase(isArchivePlay && !hasChallengeForThisJourney && !saved ? 'playing' : 'intro');
-      setSavedToAccount(false);
+      const qCount = journey?.questions?.length || 7;
+      const isRecentReturn =
+        saved && Date.now() - Number(saved.savedAt || 0) < 10 * 60 * 1000;
+
+      if (saved && saved.answers.length >= qCount) {
+        // Player answered Q7 (e.g. shared Lince on Q7) and mobile OS reloaded the tab:
+        // restore all 7 answers and open summary cleanly instead of losing the run.
+        setAnswers(saved.answers);
+        setQIndex(qCount - 1);
+        setInterruptedRun(null);
+        clearInProgressRun(journey?.id);
+        setPhase('summary');
+        setSavedToAccount(false);
+        if (user) {
+          persistCompletedRun(saved.answers, user);
+        } else {
+          saveGuestRun(journey, saved.answers, !timerEnabled);
+        }
+      } else if (isRecentReturn && saved.answers.length > 0) {
+        // Player just returned from WhatsApp / Camera mid-game: resume directly on next question
+        setAnswers(saved.answers);
+        setQIndex(Math.min(saved.answers.length, qCount - 1));
+        setInterruptedRun(null);
+        setPhase('playing');
+        setSavedToAccount(false);
+      } else {
+        setAnswers([]);
+        setQIndex(0);
+        setInterruptedRun(saved);
+        const hasChallengeForThisJourney = Boolean(
+          activeChallenge && activeChallenge.journeyId === journey?.id
+        );
+        setPhase(isArchivePlay && !hasChallengeForThisJourney && !saved ? 'playing' : 'intro');
+        setSavedToAccount(false);
+      }
     }
     setRevealData(null);
     setFeedback(null);
@@ -226,7 +253,7 @@ export default function PlayView({
 
   useEffect(() => {
     if (!journey?.id || existingRun) return;
-    if ((phase === 'playing' || phase === 'reveal_q') && answers.length > 0 && answers.length < journey.questions.length) {
+    if ((phase === 'playing' || phase === 'reveal_q') && answers.length > 0 && answers.length <= journey.questions.length) {
       saveInProgressRun(journey.id, answers);
     }
   }, [journey?.id, phase, answers, existingRun]);
