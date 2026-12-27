@@ -6924,34 +6924,46 @@ app.post('/api/sync-guest-runs', requireAuth, async (req, res) => {
 
       // Credit Global Ranking Geral & any private leagues this user already belongs to
       const todayLisbon = getLisbonDateStr();
-      const weekKey = getWeekKey(runDateStr);
-      const monthKey = getMonthKey(runDateStr);
+      const curWeekKey = getWeekKey(todayLisbon);
+      const curMonthKey = getMonthKey(todayLisbon);
+      const runWeekKey = getWeekKey(runDateStr);
+      const runMonthKey = getMonthKey(runDateStr);
       const timedKm = r.timerOff ? 0 : totalKm;
 
-      if (isDaily && runDateStr === todayLisbon && profile.leaderboardOptIn !== false && timedKm > 0) {
+      if (isDaily && profile.leaderboardOptIn !== false && timedKm > 0) {
         const lbRef = db.collection('leaderboardEntries').doc(uid);
         const lbSnap = await lbRef.get();
         const lb = lbSnap.exists ? lbSnap.data() : {};
-        if (lb.todayDate !== todayLisbon || (lb.todayKm || 0) === 0) {
-          await lbRef.set(
-            {
-              ownerId: uid,
-              nickname: profile.nickname || req.user.name || 'Viajante',
-              optedIn: true,
-              streak,
-              bestStreak,
-              todayKm: timedKm,
-              todayDate: todayLisbon,
-              weekKm: (lb.weekKey === weekKey ? lb.weekKm || 0 : 0) + timedKm,
-              weekKey,
-              monthKm: (lb.monthKey === monthKey ? lb.monthKm || 0 : 0) + timedKm,
-              monthKey,
-              allTimeKm: (lb.allTimeKm || 0) + timedKm,
-              daysPlayed: (lb.daysPlayed || 0) + 1,
-              updatedAt: nowIso,
-            },
-            { merge: true }
-          );
+        const isTodayRun = runDateStr === todayLisbon;
+        const alreadyCountedToday = isTodayRun && lb.todayDate === todayLisbon && (lb.todayKm || 0) > 0;
+        if (!alreadyCountedToday) {
+          const sameCurWeek = runWeekKey === curWeekKey;
+          const sameCurMonth = runMonthKey === curMonthKey;
+          const baseWeekKm = lb.weekKey === curWeekKey ? lb.weekKm || 0 : 0;
+          const baseMonthKm = lb.monthKey === curMonthKey ? lb.monthKm || 0 : 0;
+          const patch = {
+            ownerId: uid,
+            nickname: profile.nickname || req.user.name || 'Viajante',
+            optedIn: true,
+            streak: Math.max(lb.streak || 0, streak),
+            bestStreak: Math.max(lb.bestStreak || 0, bestStreak),
+            allTimeKm: (lb.allTimeKm || 0) + timedKm,
+            daysPlayed: (lb.daysPlayed || 0) + 1,
+            updatedAt: nowIso,
+          };
+          if (isTodayRun) {
+            patch.todayKm = timedKm;
+            patch.todayDate = todayLisbon;
+          }
+          if (sameCurWeek) {
+            patch.weekKm = baseWeekKm + timedKm;
+            patch.weekKey = curWeekKey;
+          }
+          if (sameCurMonth) {
+            patch.monthKm = baseMonthKm + timedKm;
+            patch.monthKey = curMonthKey;
+          }
+          await lbRef.set(patch, { merge: true });
         }
       }
 
