@@ -317,33 +317,48 @@ function randomCode(len = 5) {
 let seededPromise = null;
 const SEED_VERSION = 24;
 const DYNAMIC_PRIOR_WEIGHT = 25; // Curated anchor strong enough to avoid small-sample Lince inflation
-const CURATED_KM_PRIOR_SHARE = {
-  10: 0.28,
-  25: 0.16,
-  40: 0.085,
-  55: 0.042,
-  75: 0.018,
-  100: 0.004,
+const CURATED_KM_PRIOR_PERCENTILE = {
+  10: 0.14,  // Pardal: bottom ~28% (most obvious)
+  25: 0.40,  // Ouriço: 28–52%
+  40: 0.62,  // Raposa: 52–72%
+  55: 0.78,  // Lebre:  72–85%
+  75: 0.89,  // Lontra: 85–93%
+  100: 0.96, // Lince:  top ~7% rarest
 };
 const KM_TIERS = [10, 25, 40, 55, 75, 100];
 
 function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
-  const totalQResponses = Object.values(qCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const countsArr = Object.values(qCounts).map((n) => Number(n) || 0).filter((n) => n > 0);
+  const totalQResponses = countsArr.reduce((sum, n) => sum + n, 0);
   if (totalQResponses <= 0) {
     return { km: curatedKm, isDynamic: false, totalQResponses: 0 };
   }
   const count = Number(answerCount) || 0;
-  const priorShare = CURATED_KM_PRIOR_SHARE[curatedKm] ?? 0.042;
-  const blendedShare =
-    (priorShare * DYNAMIC_PRIOR_WEIGHT + count) /
-    (DYNAMIC_PRIOR_WEIGHT + totalQResponses);
 
+  // #1 Empirical rarity percentile within THIS question's live response distribution.
+  // Works fairly on both narrow questions (e.g. 9 islands) and wide ones (e.g. 308 municipalities).
+  let morePopularMass = 0;
+  let tiedMass = 0;
+  for (const c of countsArr) {
+    if (c > count) morePopularMass += c;
+    else if (c === count) tiedMass += c;
+  }
+  const empiricalPercentile = count > 0
+    ? (morePopularMass + 0.5 * tiedMass) / totalQResponses
+    : 1.0;
+
+  // #2 Bayesian shrinkage toward curated prior percentile for small samples
+  const priorPercentile = CURATED_KM_PRIOR_PERCENTILE[curatedKm] ?? 0.78;
+  const weight = totalQResponses / (totalQResponses + DYNAMIC_PRIOR_WEIGHT);
+  const blendedPercentile = (1 - weight) * priorPercentile + weight * empiricalPercentile;
+
+  // Natural bell-curve tier boundaries: ~28% / 24% / 20% / 13% / 8% / 7%
   let km = 100;
-  if (blendedShare >= 0.22) km = 10;
-  else if (blendedShare >= 0.12) km = 25;
-  else if (blendedShare >= 0.06) km = 40;
-  else if (blendedShare >= 0.03) km = 55;
-  else if (blendedShare >= 0.005) km = 75;
+  if (blendedPercentile < 0.28) km = 10;
+  else if (blendedPercentile < 0.52) km = 25;
+  else if (blendedPercentile < 0.72) km = 40;
+  else if (blendedPercentile < 0.85) km = 55;
+  else if (blendedPercentile < 0.93) km = 75;
 
   // Cap upward promotion to at most +1 tier above curatedKm,
   // and only allow promoting 75 -> 100 once >= 50 real players have answered this question.
@@ -363,11 +378,6 @@ function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
   if (totalQResponses >= 15 && curatedKm >= 40 && count / totalQResponses >= 0.12) {
     km = 15;
     isTooClever = true;
-  }
-
-  // Genuine unique-discovery bonus only at larger sample sizes (50+ players, 0 prior hits)
-  if (totalQResponses >= 50 && count === 0 && curatedKm >= 75) {
-    km = 100;
   }
 
   return { km, isDynamic: true, isTooClever, totalQResponses };
