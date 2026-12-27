@@ -35,6 +35,8 @@ import { AdSenseSlot, BicaSupportCard } from './MonetizationWidgets.jsx';
 import { PopSurfHeroSvg } from './GameIcons.jsx';
 import { CelebrationBurst, useAnimatedNumber } from './CelebrationBurst.jsx';
 import {
+  BanterIntroBanner,
+  BanterVerdictCard,
   ChallengeIntroBanner,
   DuelComparisonCard,
   ViralSharePanel,
@@ -153,6 +155,8 @@ export default function PlayView({
   onChangeGameMode,
   activeChallenge = null,
   onDismissChallenge,
+  banterChallenge = null,
+  onDismissBanter,
   onPlayPraias,
   onPlayNatal,
   onOpenFamilyParty,
@@ -187,6 +191,12 @@ export default function PlayView({
   }
   const matchingChallenge =
     activeChallenge && activeChallenge.journeyId === journey?.id ? activeChallenge : null;
+  const matchingBanter =
+    !matchingChallenge &&
+    banterChallenge &&
+    (!banterChallenge.journeyNumber || Number(banterChallenge.journeyNumber) === Number(journey?.number))
+      ? banterChallenge
+      : null;
 
   const [phase, setPhase] = useState(existingRun ? 'summary' : 'intro');
   const [midnightSec, setMidnightSec] = useState(msUntilMidnight ? Math.round(msUntilMidnight / 1000) : null);
@@ -743,6 +753,14 @@ export default function PlayView({
           />
         )}
 
+        {matchingBanter && (
+          <BanterIntroBanner
+            banter={matchingBanter}
+            onPlay={startJourney}
+            onDismiss={onDismissBanter}
+          />
+        )}
+
         <section className="home-hero-flat">
           <div className="home-hero-head">
             <span className="category-tag" style={{ display: 'inline-block', marginBottom: '0.3rem' }}>
@@ -1254,26 +1272,40 @@ export default function PlayView({
         />
       )}
 
+      {matchingBanter && (
+        <BanterVerdictCard
+          banter={matchingBanter}
+          myTotalKm={totalKm}
+          myAnswers={answers}
+          journey={journey}
+          myName={(profile?.nickname || user?.displayName || guestNick || '').split(' ')[0] || ''}
+        />
+      )}
+
       <div className="summary-hero-open stack-md">
         <div className="summary-hero-head">
           <h1 className="summary-km-title">
             {animatedTotalKm} km
           </h1>
+          {percentileBetter !== null ? (
+            <div className="summary-percentile-headline">
+              Foste mais longe que <strong>{percentileBetter}%</strong> dos jogadores {isArchivePlay ? 'nesta voltinha' : 'de hoje'}.
+            </div>
+          ) : null}
           {rankPos !== null ? (
             <div className="summary-rank-line">
-              #{rankPos} de {totalPool} {isArchivePlay ? 'nesta voltinha' : 'hoje'}
-              {percentileBetter !== null ? ` · Melhor do que ${percentileBetter}%` : ''}
+              #{rankPos} de {totalPool} {isArchivePlay ? 'nesta voltinha' : 'jogadores hoje'}
+              {!isArchivePlay && midnightSec !== null ? ` · Próxima em ${formatCountdown(midnightSec)}` : ''}
             </div>
           ) : loadingReveal ? (
             <div className="summary-rank-line" style={{ opacity: 0.7 }}>
               A calcular a tua posição…
             </div>
-          ) : null}
-          {!isArchivePlay && midnightSec !== null && (
+          ) : !isArchivePlay && midnightSec !== null ? (
             <div className="summary-countdown-line">
               Próxima em {formatCountdown(midnightSec)}
             </div>
-          )}
+          ) : null}
         </div>
 
         <ViralSharePanel

@@ -35,6 +35,133 @@ export function getWhatsAppHref(text) {
 }
 
 /**
+ * #2 — Spoiler-free curiosity hook for WhatsApp share text based on the run's highlight.
+ */
+export function buildCuriosityLine(answers = []) {
+  if (!Array.isArray(answers) || answers.length === 0) return '';
+  const lynxIdx = answers.findIndex((a) => a?.matched && Number(a.km) >= 100);
+  if (lynxIdx >= 0) {
+    return `🐆 Tirei um Lince (100 km) na P${lynxIdx + 1} — quase ninguém se lembrou!`;
+  }
+  const trapIdx = answers.findIndex((a) => a?.matched && Number(a.km) === 15);
+  if (trapIdx >= 0) {
+    return `😏 Caí na armadilha da P${trapIdx + 1} (15 km) — aposto que também vais cair!`;
+  }
+  const otterIdx = answers.findIndex((a) => a?.matched && Number(a.km) >= 75);
+  if (otterIdx >= 0) {
+    return `🦦 Acertei uma Lontra (75 km) na P${otterIdx + 1}!`;
+  }
+  return '';
+}
+
+export function buildBanterUrl(baseOrigin, { totalKm, journeyNumber, playerName = '', src = 'wa' }) {
+  const params = new URLSearchParams();
+  if (src) params.set('src', src);
+  if (Number(totalKm) > 0) params.set('km', String(Math.round(Number(totalKm))));
+  if (Number(journeyNumber) > 0) params.set('j', String(Math.round(Number(journeyNumber))));
+  const cleanName = String(playerName || '').trim().split(/\s+/)[0].slice(0, 20);
+  if (cleanName) params.set('vs', cleanName);
+  return `${baseOrigin}/?${params.toString()}`;
+}
+
+/**
+ * #1 — Compact banter intro banner when a friend clicks a ?vs=Nuno&km=385&j=011 WhatsApp link.
+ */
+export function BanterIntroBanner({ banter, onPlay, onDismiss }) {
+  if (!banter || !banter.totalKm) return null;
+  const who = banter.challengerName || 'Um amigo';
+  return (
+    <div className="banter-intro-banner" role="region" aria-label="Desafio rápido">
+      <div className="banter-intro-content">
+        <div className="banter-intro-text">
+          <span className="banter-kicker">
+            <Swords size={14} />
+            PICARDIA DE HOJE
+          </span>
+          <p className="banter-headline">
+            <strong>{who}</strong> fez{' '}
+            <span className="banter-km">{banter.totalKm} km</span> hoje — consegues bater?
+          </p>
+        </div>
+        <div className="banter-intro-actions">
+          <button type="button" className="btn btn-terracotta btn-sm" onClick={onPlay}>
+            Bater {banter.totalKm} km
+          </button>
+          {onDismiss && (
+            <button
+              type="button"
+              className="duel-dismiss-btn"
+              onClick={onDismiss}
+              aria-label="Fechar"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * #1 — Instant verdict card on Results when finishing a banter link (?vs=&km=&j=).
+ */
+export function BanterVerdictCard({ banter, myTotalKm = 0, myAnswers = [], journey, myName = '' }) {
+  if (!banter || !banter.totalKm) return null;
+  const who = banter.challengerName || 'o teu amigo';
+  const diff = myTotalKm - banter.totalKm;
+  const numStr = String(journey?.number || banter.journeyNumber || 1).padStart(3, '0');
+  const origin =
+    typeof window !== 'undefined' && window.location.hostname.includes('voltinha.pt')
+      ? 'https://voltinha.pt'
+      : typeof window !== 'undefined'
+        ? window.location.origin
+        : 'https://voltinha.pt';
+  const replyUrl = buildBanterUrl(origin, {
+    totalKm: myTotalKm,
+    journeyNumber: journey?.number || banter.journeyNumber,
+    playerName: myName,
+    src: 'wa',
+  });
+  const fauna = buildEmojiString(myAnswers);
+  const verdictLine =
+    diff > 0
+      ? `🏆 Bati os teus ${banter.totalKm} km na Voltinha #${numStr}! Fiz ${myTotalKm} km (+${diff} km) 😎`
+      : diff === 0
+        ? `🤝 Empate épico na Voltinha #${numStr}! Também fiz ${myTotalKm} km!`
+        : `😅 Fiquei a ${Math.abs(diff)} km de ti na Voltinha #${numStr} (${myTotalKm} vs ${banter.totalKm} km)!`;
+  const replyText = `${verdictLine}${fauna ? `\n${fauna}` : ''}\n${replyUrl}`;
+
+  return (
+    <div className={`banter-verdict-card ${diff > 0 ? 'won' : diff === 0 ? 'tie' : 'lost'}`}>
+      <div className="banter-verdict-head">
+        <Trophy size={18} />
+        <strong>
+          {diff > 0
+            ? `Bateste ${who} por +${diff} km!`
+            : diff === 0
+              ? `Empate épico com ${who} (${myTotalKm} km)!`
+              : `Ficaste a ${Math.abs(diff)} km de ${who}`}
+        </strong>
+      </div>
+      <div className="banter-verdict-sub">
+        Tu: <strong>{myTotalKm} km</strong> · {banter.challengerName || 'Amigo'}: <strong>{banter.totalKm} km</strong>
+      </div>
+      <a
+        className="btn btn-whatsapp btn-sm"
+        href={getWhatsAppHref(replyText)}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => trackEvent('whatsapp_share', { mode: 'banter_reply', label: journey?.id })}
+      >
+        <MessageCircle size={15} />
+        Responder {banter.challengerName ? `a ${banter.challengerName} ` : ''}no WhatsApp
+      </a>
+    </div>
+  );
+}
+
+/**
  * Shown on the Intro screen when a player opens a ?desafio=XXXX link.
  * Completely spoiler-free — only reveals challenger's name, total km, and fauna emojis.
  */
@@ -322,9 +449,22 @@ export function ViralSharePanel({
     : `🇵🇹 Voltinha #${numStr} · ${totalKm} km (${hits}/${totalQ} certas)`;
   const trimmedNote = customNote.trim();
   const faunaLine = buildEmojiString(answers);
-  const baseShareText = faunaLine
-    ? `${titleLine}\n${faunaLine}\n${VOLTINHA_SHARE_SLOGAN}\n${shareUrl}`
-    : `${titleLine}\n${VOLTINHA_SHARE_SLOGAN}\n${shareUrl}`;
+  const curiosityLine = buildCuriosityLine(answers);
+  const waShareUrl = buildBanterUrl(shareUrl, {
+    totalKm,
+    journeyNumber: journey?.isSpecial ? null : journey?.number,
+    playerName: defaultName,
+    src: 'wa',
+  });
+  const copyShareUrl = buildBanterUrl(shareUrl, {
+    totalKm,
+    journeyNumber: journey?.isSpecial ? null : journey?.number,
+    playerName: defaultName,
+    src: 'copy',
+  });
+  const banterPrompt = totalKm > 0 ? `Consegues bater os meus ${totalKm} km? 👇` : VOLTINHA_SHARE_SLOGAN;
+  const shareLines = [titleLine, faunaLine, curiosityLine, banterPrompt, waShareUrl].filter(Boolean);
+  const baseShareText = shareLines.join('\n');
   const shareText = trimmedNote ? `${trimmedNote}\n\n${baseShareText}` : baseShareText;
 
   let duelLabel = '';
@@ -349,7 +489,7 @@ export function ViralSharePanel({
           : 'today';
 
   function handleCopyText() {
-    const taggedCopy = shareText.replace(shareUrl, `${shareUrl}/?src=copy`);
+    const taggedCopy = shareText.replace(waShareUrl, copyShareUrl);
     navigator.clipboard?.writeText(taggedCopy).then(() => {
       trackEvent('copy_share', { mode: shareMode, label: journey?.id });
       setCopiedText(true);
@@ -466,31 +606,30 @@ export function ViralSharePanel({
 
   return (
     <div className="viral-share-wrap viral-share-clean">
-      <div className="viral-share-compact-row">
-        <span className="viral-share-label">Partilhar</span>
+      <div className="viral-share-hero-row">
         <a
           id="whatsapp-share-btn"
-          className="btn-whatsapp viral-whatsapp-round"
-          href={getWhatsAppHref(shareText.replace(shareUrl, `${shareUrl}/?src=wa`))}
+          className="btn-whatsapp viral-share-hero-btn"
+          href={getWhatsAppHref(shareText)}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="Partilhar no WhatsApp"
-          title="Partilhar no WhatsApp"
+          aria-label="Partilhar resultado no WhatsApp"
           onClick={() => trackEvent('whatsapp_share', { mode: shareMode, label: journey?.id })}
         >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12.03 2C6.51 2 2.02 6.48 2.02 12c0 1.76.46 3.48 1.34 5L2 22l5.14-1.35A9.96 9.96 0 0 0 12.03 22c5.52 0 10-4.48 10-10S17.55 2 12.03 2zm5.82 14.13c-.24.68-1.42 1.3-1.96 1.38-.5.08-1.14.11-1.84-.11-.42-.14-.97-.32-1.67-.62-2.94-1.27-4.86-4.24-5.01-4.44-.15-.2-1.2-1.6-1.2-3.05s.76-2.16 1.03-2.46c.27-.3.59-.37.78-.37h.56c.18 0 .42-.07.66.5.24.59.83 2.04.9 2.19.08.15.13.32.02.52-.1.2-.15.32-.3.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.61.17.3.76 1.25 1.63 2.03 1.12 1 2.06 1.31 2.36 1.46.3.15.47.12.64-.07.17-.2.74-.86.94-1.16.2-.3.39-.25.66-.15.27.1 1.72.81 2.01.96.3.15.49.22.56.34.08.13.08.73-.17 1.41z" />
           </svg>
+          <span>Partilhar resultado</span>
         </a>
-        <span className="viral-link-sep" aria-hidden="true">·</span>
         <button
           id="open-postal-btn"
           type="button"
-          className="viral-inline-link"
+          className="btn btn-secondary viral-postal-hero-btn"
           onClick={handleOpenPostal}
           disabled={generatingPostal}
         >
-          {generatingPostal ? 'A gerar…' : 'Postal'}
+          <ImageIcon size={17} />
+          <span>{generatingPostal ? 'A gerar…' : 'Postal'}</span>
         </button>
       </div>
 

@@ -89,6 +89,7 @@ export default function App() {
   const [isPlayingDaily, setIsPlayingDaily] = useState(false);
   const [activeChallenge, setActiveChallenge] = useState(null);
   const [challengeNotice, setChallengeNotice] = useState('');
+  const [banterChallenge, setBanterChallenge] = useState(null);
 
   useEffect(() => {
     const active = visualTheme || 'board';
@@ -169,6 +170,17 @@ export default function App() {
           .catch((err) => {
             setChallengeNotice(err.message || 'Não foi possível encontrar este desafio.');
           });
+      }
+    } else {
+      const kmRaw = Number(params.get('km'));
+      if (Number.isFinite(kmRaw) && kmRaw > 0 && kmRaw <= 700) {
+        const vsRaw = String(params.get('vs') || '').trim().slice(0, 24);
+        const jRaw = Number(params.get('j') || 0);
+        setBanterChallenge({
+          challengerName: vsRaw || '',
+          totalKm: Math.round(kmRaw),
+          journeyNumber: Number.isFinite(jRaw) && jRaw > 0 ? Math.round(jRaw) : null,
+        });
       }
     }
   }, []);
@@ -655,6 +667,8 @@ export default function App() {
             onChangeGameMode={handleChangeGameMode}
             activeChallenge={activeChallenge}
             onDismissChallenge={dismissChallenge}
+            banterChallenge={banterChallenge}
+            onDismissBanter={() => setBanterChallenge(null)}
             onPlayPraias={() => handleOpenArchivePlay('praias-01')}
             onPlayNatal={() => handleOpenArchivePlay('natal-01')}
             onOpenBomb={() => navigateTab('family')}
