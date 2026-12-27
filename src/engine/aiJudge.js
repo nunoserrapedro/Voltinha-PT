@@ -95,7 +95,7 @@ export async function judgeAnswerWithAI({
     '1. Só aproves (valid: true) se tiveres certeza factual absoluta de que a resposta cumpre a pergunta E a nota de regra.',
     '2. Rejeita (valid: false) respostas vagas/genéricas demais (ex.: "Bacalhau" quando se pede um prato específico, "João" sem número de rei), categorias erradas, nomes inventados, insultos ou frases irrelevantes.',
     '3. Se for válida, devolve o nome canónico bem escrito em Português Europeu (pt-PT) em canonicalName.',
-    '4. Atribui km de raridade: 55 (conhecida), 75 (rara), ou 100 (muito rara / obscura).',
+    '4. Atribui km de raridade com rigor: 55 (conhecida/comum), 75 (rara/boa resposta — padrão na dúvida), ou 100 APENAS se for verdadeiramente obscura ou de especialista (Lince-ibérico).',
     '5. Responde APENAS em JSON válido com os campos: {"valid": boolean, "canonicalName": string, "km": 55|75|100, "reason": string (curto, pt-PT)}.',
   ].join('\n');
 
@@ -309,7 +309,7 @@ export async function judgeDailyAnswerLive({
     '1. Aprova (valid: true) se for factualmente correta e cumprir a pergunta E a regra, mesmo sendo rara/obscura (ex: fármaco da Bial "Zebinix", cientista "Abade Correia da Serra", clube histórico "Hóquei Clube de Sintra", gíria portuguesa "Rasco").',
     '2. Aceita pequenos deslizes de preposição, acento ou ortografia (ex: "Póvoa do Lanhoso" -> canonicalName "Póvoa de Lanhoso").',
     '3. Rejeita (valid: false) respostas vagas/genéricas demais, categorias erradas, nomes inventados, insultos ou frases irrelevantes.',
-    '4. Devolve canonicalName bem escrito em Português Europeu (pt-PT) e km de raridade: 55 (conhecida), 75 (rara) ou 100 (muito rara / Lince).',
+    '4. Devolve canonicalName bem escrito em Português Europeu (pt-PT) e km de raridade com rigor: 55 (conhecida/comum), 75 (rara/boa resposta — padrão na dúvida) ou 100 APENAS se for verdadeiramente obscura ou de especialista (Lince-ibérico).',
     '5. Responde APENAS JSON válido: {"valid": boolean, "canonicalName": string, "km": 55|75|100, "reason": string}.',
   ].join('\n');
 

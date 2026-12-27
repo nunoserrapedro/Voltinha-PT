@@ -316,7 +316,7 @@ function randomCode(len = 5) {
 // Seed journeys into Firestore Enterprise (idempotent)
 let seededPromise = null;
 const SEED_VERSION = 24;
-const DYNAMIC_PRIOR_WEIGHT = 8; // Curated prior equivalent to 8 virtual responses; lets real Portuguese player rarity take over fast
+const DYNAMIC_PRIOR_WEIGHT = 25; // Curated anchor strong enough to avoid small-sample Lince inflation
 const CURATED_KM_PRIOR_SHARE = {
   10: 0.28,
   25: 0.16,
@@ -325,6 +325,7 @@ const CURATED_KM_PRIOR_SHARE = {
   75: 0.018,
   100: 0.004,
 };
+const KM_TIERS = [10, 25, 40, 55, 75, 100];
 
 function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
   const totalQResponses = Object.values(qCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
@@ -342,24 +343,31 @@ function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
   else if (blendedShare >= 0.12) km = 25;
   else if (blendedShare >= 0.06) km = 40;
   else if (blendedShare >= 0.03) km = 55;
-  else if (blendedShare >= 0.01) km = 75;
+  else if (blendedShare >= 0.005) km = 75;
 
-  // "Espertinho!" (Krillion Too-Clever trap): a supposedly obscure answer (curated >= 40 km)
-  // that >= 12% of real players actually thought of!
+  // Cap upward promotion to at most +1 tier above curatedKm,
+  // and only allow promoting 75 -> 100 once >= 50 real players have answered this question.
+  const curatedIdx = KM_TIERS.indexOf(curatedKm);
+  const dynamicIdx = KM_TIERS.indexOf(km);
+  if (curatedIdx >= 0 && dynamicIdx > curatedIdx) {
+    let maxIdx = Math.min(KM_TIERS.length - 1, curatedIdx + 1);
+    if (curatedKm < 100 && totalQResponses < 50) {
+      maxIdx = Math.min(maxIdx, KM_TIERS.indexOf(75));
+    }
+    km = KM_TIERS[Math.min(dynamicIdx, maxIdx)];
+  }
+
+  // "Espertinho!" (Too-Clever trap): a supposedly obscure answer (curated >= 40 km)
+  // that >= 12% of real players actually thought of drops fast!
   let isTooClever = false;
   if (totalQResponses >= 15 && curatedKm >= 40 && count / totalQResponses >= 0.12) {
     km = 15;
     isTooClever = true;
   }
 
-  // "First-to-Discover / Unique Answer" reward:
-  // Once >= 20 players have answered this question, a genuinely unique answer (0 prior hits)
-  // is rewarded as Lince (100 km) instead of being dragged down to 40-55 km by an old seed prior.
-  if (totalQResponses >= 20 && count === 0) {
-    if (curatedKm >= 25) km = 100;
-    else if (totalQResponses >= 35) km = Math.max(km, 75);
-  } else if (totalQResponses >= 30 && count === 1 && curatedKm >= 25) {
-    km = Math.max(km, 75);
+  // Genuine unique-discovery bonus only at larger sample sizes (50+ players, 0 prior hits)
+  if (totalQResponses >= 50 && count === 0 && curatedKm >= 75) {
+    km = 100;
   }
 
   return { km, isDynamic: true, isTooClever, totalQResponses };
