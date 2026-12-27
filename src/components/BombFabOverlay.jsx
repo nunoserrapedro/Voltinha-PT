@@ -134,7 +134,15 @@ export default function BombFabOverlay({ onLaunch, soundEnabled = true }) {
           aria-label="Jogar Bomba Voltinha (Novo modo)"
           title="💣 Novo: Jogar Bomba Voltinha!"
         >
-          <Bomb size={26} strokeWidth={2.2} className="bomb-pixel-svg" aria-hidden="true" />
+          <img
+            src="/images/sprites/ico_bomb.png?v=3"
+            alt=""
+            width={34}
+            height={34}
+            className="bomb-pixel-svg"
+            style={{ width: 34, height: 34, objectFit: 'contain', imageRendering: 'auto' }}
+            aria-hidden="true"
+          />
 
           {!explosion && <span className="bomb-fab-badge">NOVO</span>}
         </button>

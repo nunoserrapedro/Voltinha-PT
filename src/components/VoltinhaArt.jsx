@@ -242,14 +242,14 @@ export function PastelDeNataLifeIcon({ alive = true, size = 32, className = '' }
  * 5. UNIFIED PIXEL BOMB & STREAK ICONS + OFFICIAL WHATSAPP MARK
  */
 export function MinimalistBombIcon({ size = 32, className = '' }) {
-  const snapped = size >= 56 ? 64 : 32;
   return (
     <img
-      src="/images/sprites/ico_bomb.png?v=2"
+      src="/images/sprites/ico_bomb.png?v=3"
       alt=""
-      width={snapped}
-      height={snapped}
-      className={`pt-pixel-sprite ${className}`.trim()}
+      width={size}
+      height={size}
+      className={className}
+      style={{ width: size, height: size, objectFit: 'contain', imageRendering: 'auto' }}
       aria-hidden="true"
     />
   );
