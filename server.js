@@ -1262,6 +1262,18 @@ app.get('/api/journeys/:id/reveal', optionalAuth, async (req, res) => {
       }
       scoreDistribution = Array.from(dedupByName.values()).map((p) => p.todayKm);
 
+      // Include anonymous guest scores (recorded via /record-guest) so daily percentile
+      // and player count reflect ALL players who finished today, not only ranked accounts.
+      const guestScoresMap = journey.guestScores && typeof journey.guestScores === 'object' ? journey.guestScores : null;
+      if (guestScoresMap) {
+        for (const kmVal of Object.values(guestScoresMap)) {
+          const n = Number(kmVal);
+          if (Number.isFinite(n) && n > 0 && n <= 700) {
+            scoreDistribution.push(Math.round(n));
+          }
+        }
+      }
+
       if (rarestCandidates.length > 0) {
         let chosen = null;
         for (const cand of rarestCandidates) {
@@ -1337,10 +1349,15 @@ app.post('/api/journeys/:id/record-guest', async (req, res) => {
       return res.status(404).json({ error: 'Jornada não encontrada.' });
     }
     const journey = { id: journeySnap.id, ...journeySnap.data() };
+    if (journey.guestScores && typeof journey.guestScores[rawSid] === 'number') {
+      RECORDED_GUEST_RUNS.add(dedupeKey);
+      return res.json({ ok: true, alreadyRecorded: true });
+    }
     const rawAnswers = Array.isArray(req.body?.answers) ? req.body.answers.slice(0, 7) : [];
     const updatedAnswerCounts = { ...(journey.answerCounts || {}) };
 
     let matchedAny = false;
+    let guestTotalKm = 0;
     for (let i = 0; i < (journey.questions || []).length; i++) {
       const q = journey.questions[i];
       const submitted = rawAnswers[i];
@@ -1351,6 +1368,13 @@ app.post('/api/journeys/:id/record-guest', async (req, res) => {
         const qMap = { ...(updatedAnswerCounts[String(i)] || {}) };
         qMap[matched.answer.name] = (qMap[matched.answer.name] || 0) + 1;
         updatedAnswerCounts[String(i)] = qMap;
+        guestTotalKm += resolveVerifiedKm({
+          journeyId: journey.id,
+          qIdx: i,
+          matchedAnswer: matched.answer,
+          submitted,
+          qCounts: journey.answerCounts?.[String(i)] || {},
+        });
       }
     }
 
@@ -1358,10 +1382,14 @@ app.post('/api/journeys/:id/record-guest', async (req, res) => {
     RECORDED_GUEST_RUNS.add(dedupeKey);
 
     if (matchedAny) {
-      await journeyRef.update({
+      const updatePatch = {
         answerCounts: updatedAnswerCounts,
         totalPlayers: (journey.totalPlayers || 0) + 1,
-      });
+      };
+      if (guestTotalKm > 0) {
+        updatePatch[`guestScores.${rawSid}`] = guestTotalKm;
+      }
+      await journeyRef.update(updatePatch);
     }
     return res.json({ ok: true });
   } catch (err) {
