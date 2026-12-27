@@ -623,8 +623,8 @@ export default function BombPartyView({ initialCode = '', profile }) {
     const activeTab = joinCode && normInitial ? 'join' : entryTab;
     return (
       <div className="bomb-stage-wrap">
-        <div className="bomb-stage-hud" style={{ paddingTop: '0.1rem' }}>
-          <h2 style={{ fontSize: '1.18rem', margin: 0, letterSpacing: '-0.02em' }}>Bomba Voltinha</h2>
+        <div className="bomb-stage-hud" style={{ paddingTop: '0.2rem' }}>
+          <h1 style={{ fontSize: '1.45rem', margin: 0, letterSpacing: '-0.02em', lineHeight: 1.15 }}>Bomba Voltinha</h1>
           <button
             type="button"
             className="krillion-link-btn"

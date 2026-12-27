@@ -519,9 +519,8 @@ export default function LeaguesView({
   const myGlobalEntry = myGlobalIndex >= 0 ? sortedGlobal[myGlobalIndex] : null;
 
   return (
-    <div className="stack-lg">
-      <DouroRankingScene subtitle="Ranking Diário & Semanal · Vale do Douro" />
-      <div className="ranking-top-header">
+    <div className="stack-md">
+      <div className="ranking-top-header" style={{ paddingTop: '0.2rem' }}>
         <h1 className="ranking-main-title">Ranking</h1>
         {subtab === 'players' && (
           <div className="ranking-div-toggle" role="tablist" aria-label="Divisão do Ranking">
@@ -548,6 +547,8 @@ export default function LeaguesView({
           </div>
         )}
       </div>
+
+      <DouroRankingScene subtitle="Ranking Diário & Semanal · Vale do Douro" />
 
       <div className="subtabs">
         <button className={`subtab ${subtab === 'players' ? 'active' : ''}`} onClick={() => selectSubtab('players')}>
