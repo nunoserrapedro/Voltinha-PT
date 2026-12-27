@@ -10350,5 +10350,52 @@ button:focus:not(:focus-visible) {
   font-size: 0.78rem;
 }
 
+/* Compact Archive list typography & clear Jogar / Concluída indicators */
+.archive-flat-row {
+  padding: 0.62rem 0 !important;
+  gap: 0.22rem !important;
+}
+
+.archive-compact-title {
+  font-size: 0.9rem !important;
+  line-height: 1.28 !important;
+}
+
+.archive-meta-line {
+  font-size: 0.77rem;
+  color: var(--ink-muted);
+}
+
+.archive-answers-link {
+  font-size: 0.78rem !important;
+}
+
+.archive-play-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: rgba(28, 92, 169, 0.1);
+  color: var(--azulejo);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .archive-play-pill {
+  background: rgba(107, 181, 255, 0.15);
+  color: #6bb5ff;
+}
+
+.archive-done-tag {
+  color: #15803d;
+  font-weight: 700;
+}
+
+[data-theme='dark'] .archive-done-tag {
+  color: #4ade80;
+}
+
 
 

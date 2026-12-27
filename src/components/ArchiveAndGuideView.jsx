@@ -27,9 +27,21 @@ import TrafficDashboard from './TrafficDashboard.jsx';
 import DailyReminderCard from './DailyReminderCard.jsx';
 import { VISUAL_THEMES } from '../utils/guestStorage.js';
 
+const PT_SHORT_MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+function formatArchiveDatePt(dateStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dateStr || '';
+  const day = Number(m[3]);
+  const monthIdx = Number(m[2]) - 1;
+  if (!day || monthIdx < 0 || monthIdx > 11) return dateStr;
+  return `${day} ${PT_SHORT_MONTHS[monthIdx]}`;
+}
+
 export function ArchiveView({ journeys, user, appConfig = {}, onRequireSignIn, onPlayArchive }) {
   const [inspecting, setInspecting] = useState(null);
   const [loadingInspect, setLoadingInspect] = useState(false);
+  const [archiveFilter, setArchiveFilter] = useState('all'); // 'all' | 'classic' | 'sub15' | 'special'
 
   async function openAnswers(journeyId) {
     setLoadingInspect(true);
@@ -59,9 +71,11 @@ export function ArchiveView({ journeys, user, appConfig = {}, onRequireSignIn, o
         <div className="row-between" style={{ alignItems: 'flex-start', gap: '0.5rem' }}>
           <div style={{ minWidth: 0 }}>
             <span className="category-tag">
-              Arquivo · {inspecting.journey.badgeLabel || `Voltinha #${String(inspecting.journey.number).padStart(3, '0')}`}
+              Arquivo · {String(inspecting.journey.badgeLabel || `Voltinha #${String(inspecting.journey.number).padStart(3, '0')}`).replace(/\bJovem\b/gi, 'Júnior')}
             </span>
-            <h1 style={{ fontSize: '1.4rem', margin: '0.25rem 0 0' }}>{inspecting.journey.theme || inspecting.journey.route?.name}</h1>
+            <h1 style={{ fontSize: '1.4rem', margin: '0.25rem 0 0' }}>
+              {String(inspecting.journey.theme || inspecting.journey.route?.name || '').replace(/\bJovem\b/gi, 'Júnior')}
+            </h1>
           </div>
           <button type="button" className="krillion-link-btn" onClick={() => setInspecting(null)} style={{ flexShrink: 0, paddingTop: '0.25rem' }}>
             Voltar
@@ -91,31 +105,64 @@ export function ArchiveView({ journeys, user, appConfig = {}, onRequireSignIn, o
     );
   }
 
+  const filteredJourneys = (journeys || []).filter((j) => {
+    if (archiveFilter === 'classic') return !j.isSub15 && !j.isSpecial;
+    if (archiveFilter === 'sub15') return Boolean(j.isSub15);
+    if (archiveFilter === 'special') return Boolean(j.isSpecial);
+    return true;
+  });
+
   return (
     <div className="stack-md">
       <div className="stack-xs">
         <h1 style={{ fontSize: '1.45rem', margin: 0 }}>Arquivo</h1>
-        <p style={{ fontSize: '0.88rem', color: 'var(--ink-muted)', margin: 0 }}>
+        <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)', margin: 0 }}>
           Edições anteriores e packs especiais.
         </p>
       </div>
       <LighthouseArchiveScene />
 
-      {loadingInspect && <div style={{ fontSize: '0.9rem', color: 'var(--ink-muted)', padding: '0.5rem 0' }}>A carregar respostas…</div>}
+      <div className="ranking-period-bar" role="tablist" aria-label="Filtrar arquivo">
+        {[
+          ['all', 'Todos'],
+          ['classic', 'Clássico'],
+          ['sub15', 'Júnior'],
+          ['special', 'Especiais'],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={archiveFilter === key}
+            className={`ranking-period-btn ${archiveFilter === key ? 'active' : ''}`}
+            onClick={() => setArchiveFilter(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {loadingInspect && <div style={{ fontSize: '0.86rem', color: 'var(--ink-muted)', padding: '0.35rem 0' }}>A carregar respostas…</div>}
 
       <section className="archive-flat-list" aria-label="Lista de edições do arquivo">
-        {(journeys || []).map((j) => {
+        {filteredJourneys.map((j) => {
           const rawPrefix = j.badgeLabel ? j.badgeLabel : `#${String(j.number).padStart(3, '0')}`;
           const editionPrefix = String(rawPrefix)
             .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
             .replace(/Sub-?15/gi, 'Júnior')
             .replace(/\bJovem\b/gi, 'Júnior')
             .trim();
-          const cleanTitle = String(j.theme || j.routeName || '')
+          let cleanTitle = String(j.theme || j.routeName || '')
             .replace(/\s*\((?:Sub-?15|Jovem|Júnior)\)/gi, '')
             .replace(/Sub-?15/gi, 'Júnior')
             .replace(/\bJovem\b/gi, 'Júnior')
             .trim();
+          if (/^Júnior\b/i.test(editionPrefix)) {
+            cleanTitle = cleanTitle.replace(/\s+Júnior$/i, '').trim();
+          }
+          const showPlayers = Number(j.totalPlayers || 0) >= 5;
+          const dateLabel = j.dateStr ? formatArchiveDatePt(j.dateStr) : j.routeName || '';
+
           return (
             <div
               key={j.id}
@@ -135,19 +182,26 @@ export function ArchiveView({ journeys, user, appConfig = {}, onRequireSignIn, o
                   <span className="archive-compact-num">{editionPrefix}</span>
                   <span> · {cleanTitle}</span>
                 </h3>
-                {j.isToday && (
-                  <span className="km-badge" style={{ background: 'var(--terracotta-soft)', color: 'var(--terracotta)' }}>
+                {j.isToday ? (
+                  <span className="km-badge" style={{ background: 'var(--terracotta-soft)', color: 'var(--terracotta)', fontSize: '0.72rem' }}>
                     Hoje
                   </span>
-                )}
+                ) : !j.completed ? (
+                  <span className="archive-play-pill">Jogar →</span>
+                ) : null}
               </div>
               <div className="archive-compact-foot">
-                <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-                  {j.completed ? 'Concluída' : j.isToday ? 'Em curso hoje' : j.dateStr || j.routeName}
-                  {' · '}
-                  {j.totalPlayers} {j.totalPlayers === 1 ? 'viajante' : 'viajantes'}
+                <span className="archive-meta-line">
+                  {j.completed ? (
+                    <span className="archive-done-tag">✓ Concluída</span>
+                  ) : j.isToday ? (
+                    'Em curso hoje'
+                  ) : (
+                    dateLabel
+                  )}
+                  {showPlayers ? ` · ${j.totalPlayers} viajantes` : ''}
                 </span>
-                {!j.isToday && (
+                {!j.isToday && j.completed && (
                   <button
                     type="button"
                     className="archive-answers-link"
