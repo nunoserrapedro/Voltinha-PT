@@ -10178,5 +10178,33 @@ button:focus:not(:focus-visible) {
   color: var(--ink-muted);
 }
 
+/* Desktop (>= 720px): align all scenery banners flush with cards/inputs and round corners */
+@media (min-width: 720px) {
+  .pt-png-banner-slot.pt-png-banner-hero,
+  .pt-png-banner-slot.pt-png-banner-play,
+  .pt-png-banner-slot.pt-png-banner-slim {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    width: 100% !important;
+    border-radius: 16px !important;
+    overflow: hidden !important;
+    border: 1px solid var(--border) !important;
+  }
+
+  .pt-png-banner-slot.pt-png-banner-hero .pt-png-banner-img,
+  .pt-png-banner-slot.pt-png-banner-play .pt-png-banner-img,
+  .pt-png-banner-slot.pt-png-banner-slim .pt-png-banner-img {
+    border-radius: 16px !important;
+  }
+
+  .pt-png-banner-slot.pt-png-banner-hero {
+    height: 204px !important;
+  }
+
+  .pt-png-banner-slot.pt-png-banner-play {
+    height: 192px !important;
+  }
+}
+
 
 
