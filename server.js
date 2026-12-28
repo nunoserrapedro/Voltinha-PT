@@ -317,15 +317,31 @@ function randomCode(len = 5) {
 let seededPromise = null;
 const SEED_VERSION = 24;
 const DYNAMIC_PRIOR_WEIGHT = 25; // Curated anchor strong enough to avoid small-sample Lince inflation
+const MAX_SEEDED_LYNX_PER_QUESTION = 2; // Keep at most 2 deepest seeded 100 km answers per question (~84% less Lince inflation)
 const CURATED_KM_PRIOR_PERCENTILE = {
-  10: 0.14,  // Pardal: bottom ~28% (most obvious)
-  25: 0.40,  // Ouriço: 28–52%
-  40: 0.62,  // Raposa: 52–72%
-  55: 0.78,  // Lebre:  72–85%
-  75: 0.89,  // Lontra: 85–93%
-  100: 0.96, // Lince:  top ~7% rarest
+  10: 0.14,   // Pardal: bottom ~28% (most obvious)
+  25: 0.40,   // Ouriço: 28–52%
+  40: 0.62,   // Raposa: 52–72%
+  55: 0.79,   // Lebre:  72–86%
+  75: 0.91,   // Lontra: 86–98.5% (proud expert tier)
+  100: 0.992, // Lince:  top ~1.5% (true 1-in-200 deep-cut)
 };
 const KM_TIERS = [10, 25, 40, 55, 75, 100];
+
+function getCalibratedCuratedKm(question, answer) {
+  const rawKm = Number(answer?.km) || 40;
+  if (rawKm < 100) return rawKm;
+  // Preserve explicit AI-Judge / Curator deep-cuts (e.g. Tractor SC)
+  if (answer?.addedViaAIJudge || answer?.addedViaAppeal || answer?.curatorApproved) {
+    return 100;
+  }
+  const seeded100 = (question?.answers || []).filter(
+    (a) => Number(a?.km) >= 100 && !a?.addedViaAIJudge && !a?.addedViaAppeal && !a?.curatorApproved
+  );
+  if (seeded100.length <= MAX_SEEDED_LYNX_PER_QUESTION) return 100;
+  const kept = new Set(seeded100.slice(-MAX_SEEDED_LYNX_PER_QUESTION).map((a) => a.name));
+  return kept.has(answer.name) ? 100 : 75;
+}
 
 function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
   const countsArr = Object.values(qCounts).map((n) => Number(n) || 0).filter((n) => n > 0);
@@ -348,25 +364,25 @@ function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
     : 1.0;
 
   // #2 Bayesian shrinkage toward curated prior percentile for small samples
-  const priorPercentile = CURATED_KM_PRIOR_PERCENTILE[curatedKm] ?? 0.78;
+  const priorPercentile = CURATED_KM_PRIOR_PERCENTILE[curatedKm] ?? 0.79;
   const weight = totalQResponses / (totalQResponses + DYNAMIC_PRIOR_WEIGHT);
   const blendedPercentile = (1 - weight) * priorPercentile + weight * empiricalPercentile;
 
-  // Natural bell-curve tier boundaries: ~28% / 24% / 20% / 13% / 8% / 7%
+  // Natural bell-curve tier boundaries: ~28% / 24% / 20% / 14% / 12.5% / ~1.5% Lince
   let km = 100;
   if (blendedPercentile < 0.28) km = 10;
   else if (blendedPercentile < 0.52) km = 25;
   else if (blendedPercentile < 0.72) km = 40;
-  else if (blendedPercentile < 0.85) km = 55;
-  else if (blendedPercentile < 0.93) km = 75;
+  else if (blendedPercentile < 0.86) km = 55;
+  else if (blendedPercentile < 0.985) km = 75;
 
   // Cap upward promotion to at most +1 tier above curatedKm,
-  // and only allow promoting 75 -> 100 once >= 50 real players have answered this question.
+  // and only allow promoting 75 -> 100 once >= 100 real players have answered and 0 picked it.
   const curatedIdx = KM_TIERS.indexOf(curatedKm);
   const dynamicIdx = KM_TIERS.indexOf(km);
   if (curatedIdx >= 0 && dynamicIdx > curatedIdx) {
     let maxIdx = Math.min(KM_TIERS.length - 1, curatedIdx + 1);
-    if (curatedKm < 100 && totalQResponses < 50) {
+    if (curatedKm < 100 && (totalQResponses < 100 || count > 0)) {
       maxIdx = Math.min(maxIdx, KM_TIERS.indexOf(75));
     }
     km = KM_TIERS[Math.min(dynamicIdx, maxIdx)];
@@ -398,7 +414,7 @@ function signKmSeal(journeyId, qIdx, canonicalName, km) {
     .slice(0, 16);
 }
 
-function resolveVerifiedKm({ journeyId, qIdx, matchedAnswer, submitted, qCounts = {}, excludeSelf = false }) {
+function resolveVerifiedKm({ journeyId, qIdx, question = null, matchedAnswer, submitted, qCounts = {}, excludeSelf = false }) {
   const claimedKm = Number(submitted?.km);
   if (
     submitted?.kmSeal &&
@@ -409,7 +425,8 @@ function resolveVerifiedKm({ journeyId, qIdx, matchedAnswer, submitted, qCounts 
   }
   const rawCount = Number(qCounts[matchedAnswer.name] || 0);
   const effectiveCount = excludeSelf ? Math.max(0, rawCount - 1) : rawCount;
-  return computeDynamicKm(matchedAnswer.km, effectiveCount, qCounts).km;
+  const calibratedKm = question ? getCalibratedCuratedKm(question, matchedAnswer) : matchedAnswer.km;
+  return computeDynamicKm(calibratedKm, effectiveCount, qCounts).km;
 }
 
 function mergeSeedQuestions(existingQuestions = [], seedQuestions = []) {
@@ -846,7 +863,7 @@ app.post('/api/journeys/:id/check', optionalAuth, async (req, res) => {
     if (result.status === 'matched') {
       const counts = journey.answerCounts?.[String(qIdx)] || {};
       const otherCount = counts[result.answer.name] || 0;
-      const dyn = computeDynamicKm(result.answer.km, otherCount, counts);
+      const dyn = computeDynamicKm(getCalibratedCuratedKm(question, result.answer), otherCount, counts);
       const animal = getAnimalForKm(dyn.km);
       const totalPlayers = journey.totalPlayers || 0;
       const percent =
@@ -1138,7 +1155,7 @@ app.get('/api/journeys/:id/reveal', optionalAuth, async (req, res) => {
       const sortedAnswers = [...(q.answers || [])]
         .map((a) => {
           const count = qCounts[a.name] || 0;
-          const dyn = computeDynamicKm(a.km, count, qCounts);
+          const dyn = computeDynamicKm(getCalibratedCuratedKm(q, a), count, qCounts);
           const effectiveKm = dyn.km;
           const percent =
             totalPlayers >= PERCENT_THRESHOLD
@@ -3616,7 +3633,7 @@ app.post('/api/group-live/:code/answer', optionalAuth, async (req, res) => {
 
       const counts = journey.answerCounts?.[String(qIdx)] || {};
       const otherCount = counts[result.answer.name] || 0;
-      const dyn = computeDynamicKm(result.answer.km, otherCount, counts);
+      const dyn = computeDynamicKm(getCalibratedCuratedKm(question, result.answer), otherCount, counts);
       const animal = getAnimalForKm(dyn.km);
 
       qAnswers[actor.actorId] = {
