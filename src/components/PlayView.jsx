@@ -828,13 +828,6 @@ export default function PlayView({
                     Continuar ({Math.min(interruptedRun.answers.length + 1, journey.questions.length)}/{journey.questions.length})
                     <ArrowRight size={18} />
                   </button>
-                  <button
-                    type="button"
-                    className="bomb-rules-link"
-                    onClick={startJourney}
-                  >
-                    Recomeçar do início
-                  </button>
                 </>
               ) : (
                 <button
@@ -982,19 +975,6 @@ export default function PlayView({
               >
                 {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
                 <span>{soundEnabled ? 'Som' : 'Mudo'}</span>
-              </button>
-              <button
-                type="button"
-                className="gameplay-mini-btn"
-                onClick={() => {
-                  if (answers.length === 0 || window.confirm('Recomeçar a Voltinha desde a Pergunta 1?')) {
-                    startJourney();
-                  }
-                }}
-                title="Recomeçar desde a Pergunta 1"
-              >
-                <RotateCcw size={13} />
-                <span>Recomeçar</span>
               </button>
             </div>
           </div>

@@ -372,10 +372,15 @@ function computeDynamicKm(curatedKm, answerCount, qCounts = {}) {
     km = KM_TIERS[Math.min(dynamicIdx, maxIdx)];
   }
 
+  // Never demote a curated 100 km (Lince) answer when 0 or only 1 player has picked it
+  if (curatedKm >= 100 && count <= 1) {
+    km = 100;
+  }
+
   // "Espertinho!" (Too-Clever trap): a supposedly obscure answer (curated >= 40 km)
   // that >= 12% of real players actually thought of drops fast!
   let isTooClever = false;
-  if (totalQResponses >= 15 && curatedKm >= 40 && count / totalQResponses >= 0.12) {
+  if (totalQResponses >= 15 && curatedKm >= 40 && count >= 2 && count / totalQResponses >= 0.12) {
     km = 15;
     isTooClever = true;
   }
