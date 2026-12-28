@@ -8024,7 +8024,7 @@ app.post('/api/bomb/:code/answer', async (req, res) => {
       if (aiRes?.evaluated && aiRes?.valid && aiRes.canonicalName) {
         evalRes = {
           status: 'matched',
-          answer: { name: aiRes.canonicalName, km: aiRes.km || 75 },
+          answer: { name: aiRes.canonicalName, km: aiRes.km || 55 },
         };
         aiVerified = true;
       }
@@ -8093,14 +8093,15 @@ app.post('/api/bomb/:code/answer', async (req, res) => {
         };
       }
 
-      const km = evalRes.answer.km || 25;
-      const isRare = km >= 75;
+      const km = aiVerified ? (evalRes.answer.km || 55) : getCalibratedCuratedKm(q, evalRes.answer);
+      const isLynx = km >= 100;
+      const isRare = isLynx;
       const players = (room.players || []).map((p) => ({ ...p }));
       const me = players.find((p) => p.id === playerId);
       let healed = false;
       if (me) {
         me.totalPasses = (me.totalPasses || 0) + 1;
-        if (isRare) {
+        if (isLynx) {
           me.rareSaves = (me.rareSaves || 0) + 1;
           if (me.lives < (room.startingLives || 3)) {
             me.lives += 1;
@@ -8118,16 +8119,14 @@ app.post('/api/bomb/:code/answer', async (req, res) => {
         { playerName: me?.name || 'Jogador', answer: canonical, km, isRare, aiVerified },
       ];
       const lastEvent = {
-        type: isRare ? 'rare_pass' : 'pass',
+        type: isLynx ? 'rare_pass' : 'pass',
         playerName: me?.name || 'Jogador',
-        message: aiVerified
-          ? healed
-            ? `🤖✨ IA aceitou! ${me?.name} disse "${canonical}" e recuperou +1 🥧!`
-            : `🤖✨ IA aceitou! ${me?.name} passou com "${canonical}"!`
-          : healed
-            ? `⚡ RARA! ${me?.name} disse "${canonical}" (${km} km) e recuperou +1 🥧!`
-            : isRare
-              ? `⚡ RARA! ${me?.name} passou a bomba com "${canonical}" (${km} km)!`
+        message: healed
+          ? `✨ LINCE (100 km)! ${me?.name} disse "${canonical}" e recuperou +1 🥧!`
+          : isLynx
+            ? `✨ LINCE (100 km)! ${me?.name} passou a bomba com "${canonical}"!`
+            : aiVerified
+              ? `🤖✨ IA aceitou! ${me?.name} passou com "${canonical}"!`
               : `✅ ${me?.name} passou a bomba com "${canonical}"!`,
         at: now,
       };

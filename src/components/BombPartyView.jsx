@@ -191,8 +191,8 @@ const BOMB_RULES = [
   },
   {
     kind: 'streak',
-    title: 'Resposta rara recupera +1 nata',
-    text: 'Acertar numa resposta rara (75–100 km) devolve-te 1 Pastel de Nata (até ao máximo de 3).',
+    title: 'Só um Lince (100 km) recupera +1 nata',
+    text: 'Não recuperas vidas com respostas normais — só uma resposta raríssima de Lince (100 km) devolve 1 Pastel de Nata (até ao máximo de 3).',
   },
   {
     kind: 'round',
