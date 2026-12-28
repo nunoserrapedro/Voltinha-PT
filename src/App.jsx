@@ -432,6 +432,34 @@ export default function App() {
     }
   }, [tab, authReady, user?.uid]);
 
+  // Silently auto-heal or refresh FCM push subscriptions for browsers that already granted permission
+  // (e.g. users who clicked "Ativar" before VAPID key was set, or guests who later signed in)
+  useEffect(() => {
+    if (!authReady || !appConfig?.fcmVapidKey) return undefined;
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') return undefined;
+    if (Notification.permission !== 'granted') return undefined;
+
+    const timer = setTimeout(() => {
+      const runSync = () => {
+        import('./utils/reminders.js')
+          .then(({ syncExistingPushSubscription }) =>
+            syncExistingPushSubscription({
+              vapidKey: appConfig.fcmVapidKey,
+              userUid: user?.uid || '',
+            })
+          )
+          .catch(() => {});
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(runSync, { timeout: 5000 });
+      } else {
+        runSync();
+      }
+    }, 2800);
+
+    return () => clearTimeout(timer);
+  }, [authReady, appConfig?.fcmVapidKey, user?.uid]);
+
   async function handleSignIn() {
     setAuthPopupError('');
     try {

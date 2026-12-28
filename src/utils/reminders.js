@@ -119,19 +119,83 @@ export async function subscribeToDailyPush({ vapidKey = '', preferredHour = 20 }
     throw new Error('Não foi possível obter o token de notificação. Tenta novamente.');
   }
 
+  const { getPersistentGuestId } = await import('./guestStorage.js');
   await apiFetch('/api/reminders/subscribe', {
     method: 'POST',
     body: JSON.stringify({
       token,
+      guestId: getPersistentGuestId(),
       preferredHour,
     }),
   });
 
   try {
     window.localStorage.setItem(PUSH_SUB_KEY, '1');
+    window.localStorage.setItem('voltinha_push_synced_at_v1', String(Date.now()));
   } catch {
     // ignore storage errors
   }
 
   return { ok: true, token };
+}
+
+const PUSH_SYNCED_AT_KEY = 'voltinha_push_synced_at_v1';
+const PUSH_SYNCED_UID_KEY = 'voltinha_push_synced_uid_v1';
+const PUSH_RESYNC_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Silently completes or refreshes FCM subscription for browsers that already granted
+ * Notification permission (e.g. early adopters who clicked "Ativar" before VAPID key
+ * was configured, or guests who later signed in with Google). Never prompts the user.
+ */
+export async function syncExistingPushSubscription({ vapidKey = '', userUid = '' } = {}) {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') return false;
+  if (Notification.permission !== 'granted') return false;
+  if (isIosNonStandalone()) return false;
+
+  const cleanVapid = String(vapidKey || '').trim();
+  if (!cleanVapid || !('serviceWorker' in navigator)) return false;
+
+  try {
+    const alreadySub = isPushSubscribedLocally();
+    const lastSyncedAt = Number(window.localStorage.getItem(PUSH_SYNCED_AT_KEY) || 0);
+    const lastSyncedUid = window.localStorage.getItem(PUSH_SYNCED_UID_KEY) || '';
+    const uidChanged = Boolean(userUid && userUid !== lastSyncedUid);
+    if (alreadySub && !uidChanged && Date.now() - lastSyncedAt < PUSH_RESYNC_TTL_MS) {
+      return false;
+    }
+
+    const { getMessaging, getToken, isSupported } = await import('firebase/messaging');
+    const supported = await isSupported().catch(() => false);
+    if (!supported) return false;
+
+    const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+    await navigator.serviceWorker.ready;
+
+    const messaging = getMessaging(app);
+    const token = await getToken(messaging, {
+      vapidKey: cleanVapid,
+      serviceWorkerRegistration: registration,
+    });
+    if (!token) return false;
+
+    const { getPersistentGuestId } = await import('./guestStorage.js');
+    await apiFetch('/api/reminders/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        token,
+        guestId: getPersistentGuestId(),
+        preferredHour: 20,
+      }),
+    });
+
+    window.localStorage.setItem(PUSH_SUB_KEY, '1');
+    window.localStorage.setItem(PUSH_SYNCED_AT_KEY, String(Date.now()));
+    if (userUid) {
+      window.localStorage.setItem(PUSH_SYNCED_UID_KEY, userUid);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

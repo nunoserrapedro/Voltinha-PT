@@ -675,6 +675,20 @@ function buildPublicRoomState(room, journey) {
 }
 
 const app = express();
+app.use((req, res, next) => {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (
+    host === 'www.voltinha.pt' &&
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    !req.path.startsWith('/api/')
+  ) {
+    return res.redirect(301, `https://voltinha.pt${req.originalUrl}`);
+  }
+  return next();
+});
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
@@ -1427,8 +1441,16 @@ app.post('/api/journeys/:id/record-guest', async (req, res) => {
     if (!/^[a-zA-Z0-9_-]{8,64}$/.test(rawSid)) {
       return res.status(400).json({ error: 'Invalid sessionId' });
     }
+    const rawGuestId = String(req.body?.guestId || '').trim();
+    const cleanGuestId = /^vg_[a-zA-Z0-9_-]{8,48}$/.test(rawGuestId) ? rawGuestId : '';
     const dedupeKey = `${rawSid}:${req.params.id}`;
     if (RECORDED_GUEST_RUNS.has(dedupeKey)) {
+      if (cleanGuestId) {
+        db.collection('journeys')
+          .doc(req.params.id)
+          .update({ [`playedGuests.${cleanGuestId}`]: true })
+          .catch(() => {});
+      }
       return res.json({ ok: true, alreadyRecorded: true });
     }
     const journeyRef = db.collection('journeys').doc(req.params.id);
@@ -1439,6 +1461,9 @@ app.post('/api/journeys/:id/record-guest', async (req, res) => {
     const journey = { id: journeySnap.id, ...journeySnap.data() };
     if (journey.guestScores && typeof journey.guestScores[rawSid] === 'number') {
       RECORDED_GUEST_RUNS.add(dedupeKey);
+      if (cleanGuestId && !journey.playedGuests?.[cleanGuestId]) {
+        journeyRef.update({ [`playedGuests.${cleanGuestId}`]: true }).catch(() => {});
+      }
       return res.json({ ok: true, alreadyRecorded: true });
     }
     const rawAnswers = Array.isArray(req.body?.answers) ? req.body.answers.slice(0, 7) : [];
@@ -1469,13 +1494,17 @@ app.post('/api/journeys/:id/record-guest', async (req, res) => {
     if (RECORDED_GUEST_RUNS.size > 10000) RECORDED_GUEST_RUNS.clear();
     RECORDED_GUEST_RUNS.add(dedupeKey);
 
-    if (matchedAny) {
-      const updatePatch = {
-        answerCounts: updatedAnswerCounts,
-        totalPlayers: (journey.totalPlayers || 0) + 1,
-      };
-      if (guestTotalKm > 0) {
-        updatePatch[`guestScores.${rawSid}`] = guestTotalKm;
+    if (matchedAny || cleanGuestId) {
+      const updatePatch = {};
+      if (matchedAny) {
+        updatePatch.answerCounts = updatedAnswerCounts;
+        updatePatch.totalPlayers = (journey.totalPlayers || 0) + 1;
+        if (guestTotalKm > 0) {
+          updatePatch[`guestScores.${rawSid}`] = guestTotalKm;
+        }
+      }
+      if (cleanGuestId) {
+        updatePatch[`playedGuests.${cleanGuestId}`] = true;
       }
       await journeyRef.update(updatePatch);
     }
@@ -4744,22 +4773,25 @@ app.post('/api/reminders/subscribe', optionalAuth, async (req, res) => {
     const preferredHour = [9, 13, 20].includes(Number(req.body?.preferredHour))
       ? Number(req.body.preferredHour)
       : 20;
+    const rawGuestId = String(req.body?.guestId || '').trim();
+    const cleanGuestId = /^vg_[a-zA-Z0-9_-]{8,48}$/.test(rawGuestId) ? rawGuestId : '';
     const tokenId = crypto.createHash('sha256').update(token).digest('hex').slice(0, 32);
 
-    await db
-      .collection('pushSubscribers')
-      .doc(tokenId)
-      .set(
-        {
-          token,
-          ownerId: req.user?.uid || null,
-          preferredHour,
-          timezone: 'Europe/Lisbon',
-          active: true,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+    const payload = {
+      token,
+      preferredHour,
+      timezone: 'Europe/Lisbon',
+      active: true,
+      updatedAt: new Date().toISOString(),
+    };
+    if (req.user?.uid) {
+      payload.ownerId = req.user.uid;
+    }
+    if (cleanGuestId) {
+      payload.guestId = cleanGuestId;
+    }
+
+    await db.collection('pushSubscribers').doc(tokenId).set(payload, { merge: true });
 
     return res.json({ ok: true });
   } catch (err) {
@@ -4767,6 +4799,49 @@ app.post('/api/reminders/subscribe', optionalAuth, async (req, res) => {
     return res.status(500).json({ error: 'Erro ao guardar subscrição de notificações.' });
   }
 });
+
+async function getTodayPlayedPushActors(todayJourney, todayLisbonStr) {
+  const playedUids = new Set();
+  const playedGuestIds = new Set();
+
+  const [runsSnap, lbTodaySnap, freshJourneySnap] = await Promise.all([
+    todayJourney?.id
+      ? db.collection('journeyRuns').where('journeyId', '==', todayJourney.id).get().catch(() => null)
+      : Promise.resolve(null),
+    todayLisbonStr
+      ? db.collection('leaderboardEntries').where('todayDate', '==', todayLisbonStr).get().catch(() => null)
+      : Promise.resolve(null),
+    todayJourney?.id
+      ? db.collection('journeys').doc(todayJourney.id).get().catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  if (runsSnap) {
+    for (const d of runsSnap.docs) {
+      const uid = d.data()?.ownerId;
+      if (uid) playedUids.add(uid);
+    }
+  }
+  if (lbTodaySnap) {
+    for (const d of lbTodaySnap.docs) {
+      if (d.id.startsWith('guest_')) {
+        playedGuestIds.add(d.id.slice(6));
+      } else {
+        playedUids.add(d.id);
+      }
+    }
+  }
+  const playedGuestsMap = freshJourneySnap?.exists
+    ? freshJourneySnap.data()?.playedGuests
+    : todayJourney?.playedGuests;
+  if (playedGuestsMap && typeof playedGuestsMap === 'object') {
+    for (const gid of Object.keys(playedGuestsMap)) {
+      if (playedGuestsMap[gid]) playedGuestIds.add(gid);
+    }
+  }
+
+  return { playedUids, playedGuestIds };
+}
 
 // Admin: push subscriber count
 app.get('/api/curator/reminders/stats', requireAuth, requireAdmin, async (_req, res) => {
@@ -4782,7 +4857,7 @@ app.get('/api/curator/reminders/stats', requireAuth, requireAdmin, async (_req, 
 // Admin: send daily FCM push reminder to active subscribers who haven't played today yet
 app.post('/api/curator/reminders/send', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const { todayJourney } = await getLisbonPartition();
+    const { todayLisbonStr, todayJourney } = await getLisbonPartition();
     const numStr = String(todayJourney?.number || 1).padStart(3, '0');
     const title =
       String(req.body?.title || '').trim().slice(0, 80) ||
@@ -4796,24 +4871,17 @@ app.post('/api/curator/reminders/send', requireAuth, requireAdmin, async (req, r
       return res.json({ sent: 0, failed: 0, skippedAlreadyPlayed: 0, totalActive: 0 });
     }
 
-    // Check which signed-in users already finished today's journey
-    const playedUids = new Set();
-    if (todayJourney?.id) {
-      const runsSnap = await db
-        .collection('journeyRuns')
-        .where('journeyId', '==', todayJourney.id)
-        .get();
-      for (const d of runsSnap.docs) {
-        const uid = d.data()?.ownerId;
-        if (uid) playedUids.add(uid);
-      }
-    }
+    // Check which signed-in and guest players already finished today's journey
+    const { playedUids, playedGuestIds } = await getTodayPlayedPushActors(todayJourney, todayLisbonStr);
 
     const targets = [];
     let skippedAlreadyPlayed = 0;
     for (const docSnap of subSnap.docs) {
       const sub = docSnap.data();
-      if (sub.ownerId && playedUids.has(sub.ownerId)) {
+      if (
+        (sub.ownerId && playedUids.has(sub.ownerId)) ||
+        (sub.guestId && playedGuestIds.has(sub.guestId))
+      ) {
         skippedAlreadyPlayed += 1;
         continue;
       }
@@ -4915,19 +4983,12 @@ app.post('/api/cron/reminders', async (req, res) => {
       return res.json({ ok: true, type, date: todayLisbonStr, sent: 0, totalActive: 0 });
     }
 
-    // Find all signed-in players who already finished today's journey
-    const playedUids = new Set();
-    const runsSnap = await db
-      .collection('journeyRuns')
-      .where('journeyId', '==', todayJourney.id)
-      .get();
-    for (const d of runsSnap.docs) {
-      const uid = d.data()?.ownerId;
-      if (uid) playedUids.add(uid);
-    }
+    // Find all signed-in & guest players who already finished today's journey
+    const { playedUids, playedGuestIds } = await getTodayPlayedPushActors(todayJourney, todayLisbonStr);
 
-    // For streak_rescue, load user streaks for unplayed signed-in subscribers
+    // For streak_rescue, load user streaks (userProfiles for Google users, leaderboardEntries for guests)
     const userStreakMap = new Map();
+    const guestStreakMap = new Map();
     if (type === 'streak_rescue') {
       const ownerIds = Array.from(
         new Set(
@@ -4936,16 +4997,32 @@ app.post('/api/cron/reminders', async (req, res) => {
             .filter((uid) => uid && !playedUids.has(uid))
         )
       );
-      await Promise.all(
-        ownerIds.map(async (uid) => {
+      const guestIds = Array.from(
+        new Set(
+          subSnap.docs
+            .map((d) => d.data())
+            .filter((s) => !s?.ownerId && s?.guestId && !playedGuestIds.has(s.guestId))
+            .map((s) => s.guestId)
+        )
+      );
+      await Promise.all([
+        ...ownerIds.map(async (uid) => {
           try {
-            const uSnap = await db.collection('users').doc(uid).get();
+            const uSnap = await db.collection('userProfiles').doc(uid).get();
             if (uSnap.exists) {
               userStreakMap.set(uid, Number(uSnap.data()?.streak || 0));
             }
           } catch {}
-        })
-      );
+        }),
+        ...guestIds.map(async (gid) => {
+          try {
+            const gSnap = await db.collection('leaderboardEntries').doc(`guest_${gid}`).get();
+            if (gSnap.exists) {
+              guestStreakMap.set(gid, Number(gSnap.data()?.streak || 0));
+            }
+          } catch {}
+        }),
+      ]);
     }
 
     const sentDateField = type === 'morning' ? 'lastMorningDate' : 'lastRescueDate';
@@ -4957,7 +5034,10 @@ app.post('/api/cron/reminders', async (req, res) => {
     for (const docSnap of subSnap.docs) {
       const sub = docSnap.data();
       if (!sub?.token) continue;
-      if (sub.ownerId && playedUids.has(sub.ownerId)) {
+      if (
+        (sub.ownerId && playedUids.has(sub.ownerId)) ||
+        (sub.guestId && playedGuestIds.has(sub.guestId))
+      ) {
         skippedAlreadyPlayed += 1;
         continue;
       }
@@ -4974,7 +5054,11 @@ app.post('/api/cron/reminders', async (req, res) => {
           ? `${routeName} (${routeSpan}). 7 perguntas sobre Portugal em 3 minutos!`
           : `${todayJourney.theme || routeName} — 7 perguntas sobre Portugal em 3 minutos!`;
       } else {
-        const streak = sub.ownerId ? userStreakMap.get(sub.ownerId) || 0 : 0;
+        const streak = sub.ownerId
+          ? userStreakMap.get(sub.ownerId) || 0
+          : sub.guestId
+            ? guestStreakMap.get(sub.guestId) || 0
+            : 0;
         if (streak >= 2) {
           title = `⚡ Não percas a tua série de ${streak} dias!`;
           body = `Faltam 3 horas para a meia-noite — joga a Voltinha #${numStr} (${routeName}) antes de fechar!`;

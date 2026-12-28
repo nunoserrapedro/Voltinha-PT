@@ -694,6 +694,7 @@ export default function PlayView({
           method: 'POST',
           body: JSON.stringify({
             sessionId: getAnonSessionId(),
+            guestId: getPersistentGuestId(),
             answers,
           }),
         }).catch(() => {});
