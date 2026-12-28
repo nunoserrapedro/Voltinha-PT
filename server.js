@@ -5413,7 +5413,14 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
     const isSignedIn = Boolean(req.user);
     const tz = String(req.body?.tz || '').trim().slice(0, 64);
     const rawSource = String(req.body?.source || '').trim().toLowerCase();
-    const source = /^[a-z0-9_-]{2,24}$/.test(rawSource) ? rawSource : 'direct';
+    let source = /^[a-z0-9_-]{2,24}$/.test(rawSource) ? rawSource : 'direct';
+    if (source === 'direct') {
+      const ua = String(req.get('user-agent') || '');
+      if (/LinkedInApp/i.test(ua)) source = 'linkedin';
+      else if (/Instagram/i.test(ua)) source = 'instagram';
+      else if (/FBAN|FBAV|FB_IAB/i.test(ua)) source = 'facebook';
+      else if (/BytedanceWebview|musical_ly|TikTok/i.test(ua)) source = 'tiktok';
+    }
 
     let geo = SESSION_GEO_CACHE.get(rawSid) || null;
     if (!geo) {

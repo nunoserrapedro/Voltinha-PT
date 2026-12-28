@@ -133,7 +133,7 @@ export function detectTrafficSource() {
         else if (utm === 'x' || utm.includes('twitter')) source = 'twitter';
         else if (utm === 'fb' || utm.includes('facebook')) source = 'facebook';
         else if (utm.includes('tiktok')) source = 'tiktok';
-        else if (utm.includes('linkedin')) source = 'linkedin';
+        else if (utm === 'li' || utm.includes('linkedin') || utm.includes('lnkd')) source = 'linkedin';
         else if (/^[a-z0-9_-]{2,20}$/.test(utm)) source = utm;
       }
     }
@@ -155,7 +155,13 @@ export function detectTrafficSource() {
           source = 'facebook';
         } else if (host.includes('tiktok.com')) {
           source = 'tiktok';
-        } else if (host.includes('linkedin.com')) {
+        } else if (
+          host.includes('linkedin.com') ||
+          host === 'lnkd.in' ||
+          host.endsWith('.lnkd.in') ||
+          host.includes('linkedin.android') ||
+          host.includes('licdn.com')
+        ) {
           source = 'linkedin';
         } else if (
           host.includes('google.') ||
@@ -170,6 +176,16 @@ export function detectTrafficSource() {
       } catch {
         source = 'direct';
       }
+    }
+
+    // Mobile in-app browsers (especially LinkedInApp, Instagram, Facebook, TikTok)
+    // frequently strip document.referrer completely — detect them via User-Agent.
+    if (!source || source === 'direct') {
+      const ua = String(navigator.userAgent || '');
+      if (/LinkedInApp/i.test(ua)) source = 'linkedin';
+      else if (/Instagram/i.test(ua)) source = 'instagram';
+      else if (/FBAN|FBAV|FB_IAB/i.test(ua)) source = 'facebook';
+      else if (/BytedanceWebview|musical_ly|TikTok/i.test(ua)) source = 'tiktok';
     }
 
     const finalSource = source || 'direct';
