@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { CATEGORIES } from '../data/journeys.js';
+import { CATEGORIES } from '../data/categories.js';
 import { ROUTE_LIST } from '../data/routes.js';
 import { TOPIC_TAGS, TOPIC_TAG_MAP, getSuggestedRouteForDate } from '../engine/scheduler.js';
 import { apiFetch } from '../firebase.js';

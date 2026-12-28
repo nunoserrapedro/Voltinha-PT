@@ -18,7 +18,7 @@ import { ANIMALS } from '../data/animals.js';
 import { FaunaIcon } from './VoltinhaArt.jsx';
 import { LighthouseArchiveScene } from './PortugueseScenes.jsx';
 import { ROUTE_LIST } from '../data/routes.js';
-import { CATEGORIES } from '../data/journeys.js';
+import { CATEGORIES } from '../data/categories.js';
 import { apiFetch } from '../firebase.js';
 import AzulejoDivider from './AzulejoDivider.jsx';
 import { AdSenseSlot, BicaSupportCard } from './MonetizationWidgets.jsx';

@@ -7,15 +7,9 @@ import { SUB15_PACKS } from './sub15Packs.js';
 import { applyAuditExpansions } from './auditExpansions.js';
 import { applyUpcomingEnrichments } from './upcomingEnrichments.js';
 
-export const CATEGORIES = [
-  'Vida Portuguesa',
-  'Geografia',
-  'Música & Entretenimento',
-  'História',
-  'Desporto',
-  'Cultura & Língua',
-  'Cultura Geral',
-];
+import { CATEGORIES } from './categories.js';
+
+export { CATEGORIES };
 
 const RAW_SEED_JOURNEYS = [
   ...LAUNCH_WEEK_JOURNEYS,

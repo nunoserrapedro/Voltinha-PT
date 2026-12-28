@@ -104,10 +104,41 @@ function getMsUntilLisbonMidnight(now = new Date()) {
   return Math.max(1000, (86400 - elapsedSec) * 1000);
 }
 
-async function getAllJourneys() {
+const JOURNEYS_CACHE_TTL_MS = 60 * 1000;
+let journeysCacheData = null;
+let journeysCacheAt = 0;
+let journeysCacheInFlight = null;
+
+function invalidateJourneysCache() {
+  journeysCacheData = null;
+  journeysCacheAt = 0;
+}
+
+async function getAllJourneys(forceRefresh = false) {
   await ensureSeeded();
-  const snap = await db.collection('journeys').get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const now = Date.now();
+  if (!forceRefresh && journeysCacheData && now - journeysCacheAt < JOURNEYS_CACHE_TTL_MS) {
+    return journeysCacheData;
+  }
+  if (!forceRefresh && journeysCacheInFlight) {
+    return journeysCacheInFlight;
+  }
+  const reqPromise = db
+    .collection('journeys')
+    .get()
+    .then((snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      journeysCacheData = list;
+      journeysCacheAt = Date.now();
+      return list;
+    })
+    .finally(() => {
+      if (journeysCacheInFlight === reqPromise) {
+        journeysCacheInFlight = null;
+      }
+    });
+  journeysCacheInFlight = reqPromise;
+  return reqPromise;
 }
 
 const AUTOPILOT_CORE_CATEGORIES = [
@@ -259,6 +290,7 @@ async function ensureTodayJourneyAutopilot(allJourneys, todayLisbonStr) {
       };
 
       await db.collection('journeys').doc(nextId).set(newJourney);
+      invalidateJourneysCache();
       console.log(`Autopilot created curated daily Voltinha #${nextId} for ${todayLisbonStr} (route=${routeId}).`);
       return newJourney;
     } catch (err) {
@@ -6318,6 +6350,7 @@ app.post('/api/curator/journeys', requireAuth, requireAdmin, async (req, res) =>
     };
 
     await db.collection('journeys').doc(id).set(newJourney);
+    invalidateJourneysCache();
 
     // Mark any promoted community UGC suggestions as 'scheduled'
     const promotedIds = Array.from(
