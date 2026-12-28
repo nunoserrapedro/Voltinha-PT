@@ -158,3 +158,85 @@ export function saveGameMode(mode) {
     // ignore storage errors
   }
 }
+
+const AUTH_SESSION_HINT_KEY = 'voltinha_auth_hint_v1';
+const COMPLETED_RUNS_CACHE_KEY = 'voltinha_completed_runs_v1';
+
+export function loadAuthSessionHint() {
+  try {
+    return localStorage.getItem(AUTH_SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveAuthSessionHint(isSignedIn) {
+  try {
+    if (isSignedIn) {
+      localStorage.setItem(AUTH_SESSION_HINT_KEY, '1');
+    } else {
+      localStorage.removeItem(AUTH_SESSION_HINT_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadCompletedRunsMap() {
+  try {
+    const raw = localStorage.getItem(COMPLETED_RUNS_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedUserRun(journeyId, run, uid = '') {
+  if (!journeyId || !run || !Array.isArray(run.answers) || run.answers.length === 0) return;
+  try {
+    const current = loadCompletedRunsMap();
+    current[String(journeyId)] = {
+      uid: uid || run.ownerId || '',
+      run,
+      savedAt: Date.now(),
+    };
+    // Keep only the 6 most recent cached journeys
+    const entries = Object.entries(current)
+      .sort((a, b) => Number(b[1]?.savedAt || 0) - Number(a[1]?.savedAt || 0))
+      .slice(0, 6);
+    localStorage.setItem(COMPLETED_RUNS_CACHE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearCachedUserRuns() {
+  try {
+    localStorage.removeItem(COMPLETED_RUNS_CACHE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Synchronously checks local storage for a completed run for the given journeyId:
+ * - First checks signed-in user cache (if a user session is active/hinted)
+ * - Falls back to local guest completed runs (tagged with isGuestLocalRun: true)
+ */
+export function loadLocalCompletedRun(journeyId, { allowUserCache = true } = {}) {
+  if (!journeyId) return null;
+  const key = String(journeyId);
+  if (allowUserCache) {
+    const userEntry = loadCompletedRunsMap()[key];
+    if (userEntry?.run && Array.isArray(userEntry.run.answers) && userEntry.run.answers.length > 0) {
+      return userEntry.run;
+    }
+  }
+  const guestRun = loadGuestRuns()[key];
+  if (guestRun && Array.isArray(guestRun.answers) && guestRun.answers.length > 0) {
+    return { ...guestRun, isGuestLocalRun: true };
+  }
+  return null;
+}

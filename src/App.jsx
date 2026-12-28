@@ -17,11 +17,16 @@ import BombFabOverlay from './components/BombFabOverlay.jsx';
 import { ANIMALS } from './data/animals.js';
 import { FaunaIcon, GarageVehicleSvg, VoltinhaLogoMark } from './components/VoltinhaArt.jsx';
 import {
+  clearCachedUserRuns,
   clearSyncedGuestRuns,
   getPersistentGuestId,
+  loadAuthSessionHint,
   loadGameMode,
   loadGuestRuns,
+  loadLocalCompletedRun,
   loadVisualTheme,
+  saveAuthSessionHint,
+  saveCachedUserRun,
   saveGameMode,
   saveVisualTheme,
 } from './utils/guestStorage.js';
@@ -53,6 +58,9 @@ function pickBootstrapJourney(bootstrap, mode) {
 }
 
 const INITIAL_BOOTSTRAP = readInitialBootstrap();
+const INITIAL_GAME_MODE = loadGameMode();
+const INITIAL_AUTH_HINT = loadAuthSessionHint();
+const INITIAL_TODAY_JOURNEY = pickBootstrapJourney(INITIAL_BOOTSTRAP, INITIAL_GAME_MODE);
 
 function TabLoadingFallback() {
   return (
@@ -67,7 +75,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [visualTheme, setVisualTheme] = useState(loadVisualTheme);
-  const [gameMode, setGameMode] = useState(loadGameMode); // 'classic' | 'sub15'
+  const [gameMode, setGameMode] = useState(INITIAL_GAME_MODE); // 'classic' | 'sub15'
   const [guestSyncNotice, setGuestSyncNotice] = useState('');
   const [profile, setProfile] = useState({
     textSize: 'standard',
@@ -77,11 +85,12 @@ export default function App() {
   const [myRunsCount, setMyRunsCount] = useState(0);
   const [appConfig, setAppConfig] = useState(() => INITIAL_BOOTSTRAP?.appConfig || {});
 
-  // Journey state (instantly hydrated from server HTML bootstrap when available)
-  const [todayJourney, setTodayJourney] = useState(() =>
-    pickBootstrapJourney(INITIAL_BOOTSTRAP, loadGameMode())
+  // Journey state (instantly hydrated from server HTML bootstrap + local completed-run cache)
+  const [todayJourney, setTodayJourney] = useState(() => INITIAL_TODAY_JOURNEY);
+  const [todayRun, setTodayRun] = useState(() =>
+    loadLocalCompletedRun(INITIAL_TODAY_JOURNEY?.id, { allowUserCache: INITIAL_AUTH_HINT })
   );
-  const [todayRun, setTodayRun] = useState(null);
+  const [todayRunChecked, setTodayRunChecked] = useState(() => !INITIAL_AUTH_HINT);
   const [msUntilMidnight, setMsUntilMidnight] = useState(
     () => INITIAL_BOOTSTRAP?.msUntilLisbonMidnight ?? null
   );
@@ -257,6 +266,9 @@ export default function App() {
       setAuthReady(true);
 
       if (u) {
+        saveAuthSessionHint(true);
+        setTodayRunChecked(false);
+
         // Automatic Guest -> Google Sync for any journeys completed before sign-in
         const guestMap = loadGuestRuns();
         const guestList = Object.values(guestMap);
@@ -313,8 +325,17 @@ export default function App() {
             console.error('Failed loading Firestore client SDK:', err);
           });
       } else {
+        saveAuthSessionHint(false);
+        clearCachedUserRuns();
         setIsAdmin(false);
-        setTodayRun(null);
+        setTodayRun((prev) =>
+          prev?.isGuestLocalRun
+            ? prev
+            : loadLocalCompletedRun(pickBootstrapJourney(INITIAL_BOOTSTRAP, loadGameMode())?.id, {
+                allowUserCache: false,
+              })
+        );
+        setTodayRunChecked(true);
         setApprovedAppeals([]);
         setMyRunsCount(0);
       }
@@ -333,13 +354,23 @@ export default function App() {
       const activeMode = modeOverride || gameMode || 'classic';
       const todayUrl = activeMode === 'sub15' ? '/api/journeys/today?mode=sub15' : '/api/journeys/today';
       const todayRes = await apiFetch(todayUrl);
-      setTodayJourney(todayRes.journey);
-      setTodayRun(todayRes.existingRun || null);
+      const j = todayRes.journey;
+      setTodayJourney(j);
+      if (todayRes.existingRun) {
+        saveCachedUserRun(j?.id, todayRes.existingRun, auth.currentUser?.uid || '');
+        setTodayRun(todayRes.existingRun);
+      } else if (!auth.currentUser) {
+        setTodayRun(loadLocalCompletedRun(j?.id, { allowUserCache: false }));
+      } else {
+        setTodayRun(null);
+      }
       setMsUntilMidnight(todayRes.msUntilLisbonMidnight ?? null);
       setIsAdmin(Boolean(todayRes.isAdmin));
       setApprovedAppeals(todayRes.newlyApprovedAppeals || []);
     } catch (err) {
       console.error('Failed loading today Voltinha:', err);
+    } finally {
+      setTodayRunChecked(true);
     }
   }
 
@@ -402,9 +433,24 @@ export default function App() {
     const instant = pickBootstrapJourney(INITIAL_BOOTSTRAP, clean);
     if (instant) {
       setTodayJourney(instant);
-      setTodayRun(null);
+      const cached = loadLocalCompletedRun(instant.id, {
+        allowUserCache: Boolean(user || INITIAL_AUTH_HINT),
+      });
+      setTodayRun(cached);
+      if (user && !cached) {
+        setTodayRunChecked(false);
+      }
+    } else if (user) {
+      setTodayRunChecked(false);
     }
     fetchTodayJourney(clean);
+  }
+
+  async function handleSignOut() {
+    clearCachedUserRuns();
+    saveAuthSessionHint(false);
+    setTodayRun(null);
+    await signOutUser();
   }
 
   // If HTML bootstrap wasn't injected (e.g. Vite dev server), fetch today's public journey immediately
@@ -420,6 +466,8 @@ export default function App() {
     if (!authReady) return;
     if (user || !INITIAL_BOOTSTRAP?.classicJourney) {
       fetchTodayJourney(gameMode);
+    } else {
+      setTodayRunChecked(true);
     }
     fetchSecondaryData();
   }, [authReady, user?.uid]);
@@ -771,6 +819,11 @@ export default function App() {
           <PlayView
             journey={showingArchiveGame ? activeArchiveJourney : todayJourney}
             existingRun={showingArchiveGame ? activeArchiveRun : todayRun}
+            checkingExistingRun={
+              !showingArchiveGame &&
+              !todayRun &&
+              ((INITIAL_AUTH_HINT && !authReady) || (Boolean(user) && !todayRunChecked))
+            }
             isArchivePlay={showingArchiveGame}
             msUntilMidnight={showingArchiveGame ? null : msUntilMidnight}
             user={user}
@@ -797,6 +850,9 @@ export default function App() {
               if (wasArchive) {
                 setActiveArchiveRun(run);
               } else {
+                if (run && todayJourney?.id) {
+                  saveCachedUserRun(todayJourney.id, run, user?.uid || '');
+                }
                 setTodayRun(run);
               }
               fetchGameData();
@@ -854,7 +910,7 @@ export default function App() {
                 onConfigSaved={(nextCfg) => setAppConfig((prev) => ({ ...prev, ...nextCfg }))}
                 onJourneyScheduled={fetchGameData}
                 onRequireSignIn={handleSignIn}
-                onSignOut={signOutUser}
+                onSignOut={handleSignOut}
                 onSaveSettings={handleSaveSettings}
               />
             )}

@@ -145,6 +145,7 @@ function formatCountdown(sec) {
 export default function PlayView({
   journey,
   existingRun,
+  checkingExistingRun = false,
   isArchivePlay = false,
   msUntilMidnight = null,
   user,
@@ -228,7 +229,9 @@ export default function PlayView({
   const [answerSearch, setAnswerSearch] = useState('');
   const [explorerTab, setExplorerTab] = useState(0);
   const [savingRun, setSavingRun] = useState(false);
-  const [savedToAccount, setSavedToAccount] = useState(Boolean(existingRun));
+  const [savedToAccount, setSavedToAccount] = useState(
+    Boolean(existingRun && !existingRun.isGuestLocalRun)
+  );
   const [guestNick, setGuestNick] = useState(loadGuestNickname);
   const [guestRankSaving, setGuestRankSaving] = useState(false);
   const [guestRankSaved, setGuestRankSaved] = useState(null); // { nickname, todayKm }
@@ -246,7 +249,7 @@ export default function PlayView({
     if (existingRun) {
       setAnswers(existingRun.answers || []);
       setPhase('summary');
-      setSavedToAccount(true);
+      setSavedToAccount(!existingRun.isGuestLocalRun);
       setInterruptedRun(null);
       clearInProgressRun(journey?.id);
       clearQuestionDeadline();
@@ -820,7 +823,17 @@ export default function PlayView({
             )}
 
             <div className="hero-cta-block">
-              {interruptedRun ? (
+              {checkingExistingRun ? (
+                <button
+                  id="checking-journey-btn"
+                  type="button"
+                  className="btn btn-secondary btn-lg hero-play-btn hero-play-standalone"
+                  disabled
+                  aria-busy="true"
+                >
+                  A verificar a tua Voltinha…
+                </button>
+              ) : interruptedRun ? (
                 <>
                   <button
                     id="resume-journey-btn"

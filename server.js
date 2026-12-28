@@ -107,22 +107,17 @@ function getMsUntilLisbonMidnight(now = new Date()) {
 const JOURNEYS_CACHE_TTL_MS = 60 * 1000;
 let journeysCacheData = null;
 let journeysCacheAt = 0;
+let journeysCacheDateStr = '';
 let journeysCacheInFlight = null;
 
 function invalidateJourneysCache() {
   journeysCacheData = null;
   journeysCacheAt = 0;
+  journeysCacheDateStr = '';
 }
 
-async function getAllJourneys(forceRefresh = false) {
-  await ensureSeeded();
-  const now = Date.now();
-  if (!forceRefresh && journeysCacheData && now - journeysCacheAt < JOURNEYS_CACHE_TTL_MS) {
-    return journeysCacheData;
-  }
-  if (!forceRefresh && journeysCacheInFlight) {
-    return journeysCacheInFlight;
-  }
+function refreshJourneysCache(todayStr) {
+  if (journeysCacheInFlight) return journeysCacheInFlight;
   const reqPromise = db
     .collection('journeys')
     .get()
@@ -130,6 +125,7 @@ async function getAllJourneys(forceRefresh = false) {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       journeysCacheData = list;
       journeysCacheAt = Date.now();
+      journeysCacheDateStr = todayStr || getLisbonDateStr();
       return list;
     })
     .finally(() => {
@@ -139,6 +135,23 @@ async function getAllJourneys(forceRefresh = false) {
     });
   journeysCacheInFlight = reqPromise;
   return reqPromise;
+}
+
+async function getAllJourneys(forceRefresh = false) {
+  await ensureSeeded();
+  const now = Date.now();
+  const todayStr = getLisbonDateStr();
+  const hasSameDayCache = Boolean(journeysCacheData && journeysCacheDateStr === todayStr);
+
+  if (!forceRefresh && hasSameDayCache) {
+    if (now - journeysCacheAt >= JOURNEYS_CACHE_TTL_MS) {
+      // Same Lisbon day: return warm cache immediately (0 ms) and refresh in the background
+      refreshJourneysCache(todayStr).catch(() => {});
+    }
+    return journeysCacheData;
+  }
+
+  return refreshJourneysCache(todayStr);
 }
 
 const AUTOPILOT_CORE_CATEGORIES = [
