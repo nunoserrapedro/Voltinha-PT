@@ -223,6 +223,25 @@ export default function LynxCelebrationModal({
           )}
         </div>
 
+        <div className="lynx-primary-row">
+          <button
+            type="button"
+            className="btn btn-whatsapp lynx-action-btn"
+            onClick={handleShare}
+            disabled={!card?.blob || generatingAvatar}
+          >
+            <Share2 size={16} />
+            Partilhar
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary lynx-continue-cta"
+            onClick={onClose}
+          >
+            Continuar →
+          </button>
+        </div>
+
         <div className="lynx-selfie-row">
           <input
             ref={fileInputRef}
@@ -239,17 +258,17 @@ export default function LynxCelebrationModal({
             disabled={generatingAvatar || usedToday}
           >
             {generatingAvatar ? (
-              <Sparkles size={17} />
+              <Sparkles size={16} />
             ) : usedToday ? (
-              <Check size={17} />
+              <Check size={16} />
             ) : (
-              <Camera size={17} />
+              <Camera size={16} />
             )}
             {generatingAvatar
-              ? 'A criar o teu boneco…'
+              ? 'A criar boneco…'
               : usedToday
-                ? 'Boneco 16-bit de hoje criado ✓ (1/dia)'
-                : 'Criar o meu boneco 16-bit (1/dia)'}
+                ? 'Boneco 16-bit criado ✓'
+                : 'Criar boneco 16-bit (1/dia)'}
           </button>
           {aiAvatarImg && !generatingAvatar && (
             <button
@@ -263,42 +282,23 @@ export default function LynxCelebrationModal({
             </button>
           )}
         </div>
-        <p className="lynx-privacy-note">
-          1 boneco por dia no primeiro Lince · a foto nunca é guardada no servidor.
-        </p>
-        {selfieError && <p className="lynx-error-note">{selfieError}</p>}
 
-        <div className="lynx-actions-stack">
+        <div className="lynx-secondary-links">
           <button
             type="button"
-            className="btn btn-terracotta lynx-share-cta"
-            onClick={handleShare}
+            className="text-link-btn"
+            onClick={handleDownload}
             disabled={!card?.blob || generatingAvatar}
           >
-            <Share2 size={17} />
-            Partilhar no WhatsApp
+            <Download size={14} />
+            Guardar PNG
           </button>
-
-          <div className="lynx-secondary-links">
-            <button
-              type="button"
-              className="text-link-btn"
-              onClick={handleDownload}
-              disabled={!card?.blob || generatingAvatar}
-            >
-              <Download size={15} />
-              Guardar PNG
-            </button>
-            <button
-              type="button"
-              className="text-link-btn"
-              onClick={onClose}
-            >
-              Continuar →
-            </button>
-          </div>
-          {shareStatus && <div className="lynx-status-msg">{shareStatus}</div>}
+          <span className="lynx-privacy-note" style={{ margin: 0 }}>
+            Foto nunca guardada
+          </span>
         </div>
+        {selfieError && <p className="lynx-error-note">{selfieError}</p>}
+        {shareStatus && <div className="lynx-status-msg">{shareStatus}</div>}
       </div>
     </div>
   );

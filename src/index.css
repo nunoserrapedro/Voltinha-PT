@@ -9747,25 +9747,27 @@ button:focus:not(:focus-visible) {
 }
 
 .lynx-card-preview-img {
-  width: 100%;
-  max-width: 280px;
+  width: auto;
+  max-width: min(210px, 60vw);
+  max-height: 36dvh;
   height: auto;
   aspect-ratio: 4 / 5;
+  object-fit: contain;
   border-radius: 10px;
   display: block;
   border: 1px solid var(--border);
 }
 
 .lynx-card-placeholder {
-  width: 100%;
-  max-width: 280px;
+  width: min(210px, 60vw);
+  max-height: 36dvh;
   aspect-ratio: 4 / 5;
   border-radius: 10px;
   background: var(--bg-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   color: var(--ink-muted);
 }
 
@@ -9782,6 +9784,34 @@ button:focus:not(:focus-visible) {
   border-radius: 999px;
 }
 
+.lynx-primary-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+
+.lynx-action-btn,
+.lynx-continue-cta {
+  min-height: 46px;
+  width: 100%;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.94rem;
+  border-radius: 12px;
+}
+
+.lynx-continue-cta {
+  background: #1c5ca9 !important;
+  color: #ffffff !important;
+  border-color: #1c5ca9 !important;
+}
+
+[data-theme='dark'] .lynx-continue-cta {
+  background: #2b6fd6 !important;
+  border-color: #2b6fd6 !important;
+}
+
 .lynx-selfie-row {
   display: flex;
   align-items: center;
@@ -9790,7 +9820,8 @@ button:focus:not(:focus-visible) {
 
 .lynx-selfie-btn {
   flex: 1;
-  min-height: 44px;
+  min-height: 40px;
+  font-size: 0.84rem;
   justify-content: center;
   border-color: var(--azulejo);
   color: var(--azulejo);
