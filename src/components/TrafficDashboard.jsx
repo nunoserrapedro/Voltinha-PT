@@ -82,6 +82,7 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
   // Interactive chart, traffic sources & recent players filter state
   const [chartPeriod, setChartPeriod] = useState('hourly'); // 'hourly' | 'daily' | 'weekly'
   const [chartMetric, setChartMetric] = useState('visitors'); // 'visitors' | 'completed' | 'whatsappShares'
+  const [selectedSlotHour, setSelectedSlotHour] = useState(null); // 0,3,6,9,12,15,18,21 for 3-day slot compare
   const [sourceWindow, setSourceWindow] = useState('d7'); // 'h24' | 'd7' | 'd28'
   const [recentFilter, setRecentFilter] = useState('all'); // 'all' | 'classic' | 'sub15' | 'special'
 
@@ -506,7 +507,7 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                   const isCurrent = Boolean(b?.isCurrent);
                   const pct = isFuture
                     ? 3
-                    : Math.max(val > 0 ? 10 : 3, Math.round((val / maxChartVal) * 100));
+                    : Math.max(val > 0 ? 10 : 3, Math.round((val / maxChartVal) * 76));
                   const showLabel =
                     chartPeriod === 'weekly' ||
                     (chartPeriod === 'hourly' &&
@@ -515,10 +516,18 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                         : i % 2 === 0 || i === activeSeries.length - 1)) ||
                     (chartPeriod === 'daily' && (i % 2 === 0 || i === activeSeries.length - 1));
                   const isDayDivider = chartPeriod === 'hourly' && b?.isDayStart && i > 0;
+                  const canCompareSlot = chartPeriod === 'hourly' && typeof b?.startHour === 'number';
+                  const isSelectedSlot = canCompareSlot && selectedSlotHour === b.startHour;
+                  const isDimmed = canCompareSlot && selectedSlotHour !== null && selectedSlotHour !== b.startHour;
                   return (
                     <div
                       key={b?.key || i}
-                      className={`traffic-bar-col ${isDayDivider ? 'is-day-divider' : ''} ${isFuture ? 'is-future' : ''} ${isCurrent ? 'is-current' : ''}`}
+                      className={`traffic-bar-col ${isDayDivider ? 'is-day-divider' : ''} ${isFuture ? 'is-future' : ''} ${isCurrent ? 'is-current' : ''} ${canCompareSlot ? 'is-clickable' : ''} ${isSelectedSlot ? 'is-selected-slot' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                      onClick={
+                        canCompareSlot
+                          ? () => setSelectedSlotHour((prev) => (prev === b.startHour ? null : b.startHour))
+                          : undefined
+                      }
                       title={
                         isFuture
                           ? `${b.rangeLabel || b.label} (ainda por decorrer)`
@@ -539,6 +548,36 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                   );
                 })}
               </div>
+
+              {chartPeriod === 'hourly' && activeSeries.length === 24 && (() => {
+                const currentBucket = activeSeries.find((x) => x?.isCurrent);
+                const focusHour =
+                  selectedSlotHour !== null
+                    ? selectedSlotHour
+                    : typeof currentBucket?.startHour === 'number'
+                      ? currentBucket.startHour
+                      : 18;
+                const matching = activeSeries.filter((x) => x?.startHour === focusHour);
+                if (matching.length === 0) return null;
+                const slotTitle = `${String(focusHour).padStart(2, '0')}h–${String(focusHour + 3).padStart(2, '0')}h`;
+                return (
+                  <div className="traffic-slot-compare">
+                    <strong>
+                      {selectedSlotHour !== null ? `Faixa ${slotTitle}` : `Agora (${slotTitle})`}
+                    </strong>
+                    <div className="traffic-slot-compare-items">
+                      {matching.map((m) => (
+                        <span
+                          key={m.key}
+                          className={m.isToday ? 'traffic-slot-compare-today' : ''}
+                        >
+                          {m.dayTag}: <strong>{m.isFuture ? '—' : getMetricVal(m)}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Division Breakdown: Signed-in Google Accounts & Game Modes */}
