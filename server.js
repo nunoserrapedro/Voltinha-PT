@@ -5684,6 +5684,72 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
     }
     const hourly24h = hourly48h.slice(-24);
 
+    // 1b) Calendar-aligned 3-hour buckets across 3 Lisbon days (Anteontem, Ontem, Hoje = 24 fixed 3h slots)
+    const lisbonHourFmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Lisbon',
+      hour12: false,
+      hour: '2-digit',
+    });
+    const getLisbonHour = (ts) => Number(lisbonHourFmt.format(new Date(ts))) % 24;
+    const currentLisbonHour = getLisbonHour(nowMs);
+    const buckets3h72h = [];
+    const buckets3hMap = new Map();
+    for (const dayOffset of [-2, -1, 0]) {
+      const dStr = addDaysToDateStr(todayStr, dayOffset);
+      const dayLabel = `${dStr.slice(8, 10)}/${dStr.slice(5, 7)}`;
+      const dayTag = dayOffset === 0 ? 'Hoje' : dayOffset === -1 ? 'Ontem' : dayLabel;
+      for (let startHour = 0; startHour < 24; startHour += 3) {
+        const endHour = startHour + 3;
+        const label = `${String(startHour).padStart(2, '0')}h`;
+        const endLabel = `${String(endHour).padStart(2, '0')}h`;
+        const key = `${dStr}_${startHour}`;
+        const bucket = {
+          key,
+          date: dStr,
+          dayLabel,
+          dayTag,
+          startHour,
+          label,
+          rangeLabel: `${dayTag} (${dayLabel}) ${label}–${endLabel}`,
+          isDayStart: startHour === 0,
+          isToday: dayOffset === 0,
+          isCurrent: dayOffset === 0 && currentLisbonHour >= startHour && currentLisbonHour < endHour,
+          isFuture: dayOffset === 0 && startHour > currentLisbonHour,
+          visitors: 0,
+          completed: 0,
+          classicCompleted: 0,
+          sub15Completed: 0,
+          whatsappShares: 0,
+          events: 0,
+        };
+        buckets3hMap.set(key, bucket);
+        buckets3h72h.push(bucket);
+      }
+    }
+    const MS_80H = 80 * MS_1H;
+    for (const s of sessions) {
+      if (nowMs - s.lastSeenMs > MS_80H) continue;
+      const dStr = getLisbonDateStr(new Date(s.lastSeenMs));
+      const slotHour = Math.floor(getLisbonHour(s.lastSeenMs) / 3) * 3;
+      const b = buckets3hMap.get(`${dStr}_${slotHour}`);
+      if (b) b.visitors += 1;
+    }
+    for (const e of events) {
+      if (nowMs - e.atMs > MS_80H) continue;
+      const dStr = getLisbonDateStr(new Date(e.atMs));
+      const slotHour = Math.floor(getLisbonHour(e.atMs) / 3) * 3;
+      const b = buckets3hMap.get(`${dStr}_${slotHour}`);
+      if (!b) continue;
+      b.events += 1;
+      if (e.type === 'journey_completed') {
+        b.completed += 1;
+        if (e.mode === 'sub15') b.sub15Completed += 1;
+        else b.classicCompleted += 1;
+      } else if (e.type === 'whatsapp_share') {
+        b.whatsappShares += 1;
+      }
+    }
+
     // 2) 14-day daily buckets (oldest -> newest, Lisbon dates)
     const dailyMap = new Map();
     const daily14d = [];
@@ -6102,6 +6168,7 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       deviceBreakdown24h,
       hourly24h,
       hourly48h,
+      buckets3h72h,
       daily14d,
       weekly4w,
       divisionSummary,

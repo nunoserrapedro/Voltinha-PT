@@ -237,6 +237,9 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
   }
 
   const hourly3h = (() => {
+    if (Array.isArray(data?.buckets3h72h) && data.buckets3h72h.length > 0) {
+      return data.buckets3h72h;
+    }
     const raw = data?.hourly48h || data?.hourly24h || [];
     const grouped = [];
     for (let i = 0; i < raw.length; i += 3) {
@@ -423,7 +426,7 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
               );
             })()}
 
-            {/* Interactive Chart: 3h (48h) | Diário (14d) | Semanal (4s) + Metric Toggle */}
+            {/* Interactive Chart: 3h (72h) | Diário (14d) | Semanal (4s) + Metric Toggle */}
             <div className="stack-sm">
               <div className="row-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: '0.94rem' }}>
@@ -432,7 +435,7 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                 </strong>
                 <div className="subtabs" style={{ margin: 0 }}>
                   {[
-                    ['hourly', '3h (48h)'],
+                    ['hourly', '3h (72h)'],
                     ['daily', 'Diário (14d)'],
                     ['weekly', 'Semanal (4s)'],
                   ].map(([k, lbl]) => (
@@ -470,6 +473,26 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                 </span>
               </div>
 
+              {chartPeriod === 'hourly' && activeSeries.length === 24 && (
+                <div className="traffic-day-headers" aria-hidden="true">
+                  {[0, 8, 16].map((idx) => {
+                    const b = activeSeries[idx];
+                    const lbl =
+                      b?.dayTag && b.dayTag !== b.dayLabel
+                        ? `${b.dayTag} (${b.dayLabel})`
+                        : b?.dayLabel || '';
+                    return (
+                      <span
+                        key={idx}
+                        className={`traffic-day-header ${b?.isToday ? 'is-today' : ''}`}
+                      >
+                        {lbl}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
               <div
                 className="traffic-chart-wrap"
                 aria-label="Gráfico de atividade"
@@ -479,23 +502,36 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
               >
                 {activeSeries.map((b, i) => {
                   const val = getMetricVal(b);
-                  const pct = Math.max(val > 0 ? 10 : 3, Math.round((val / maxChartVal) * 100));
+                  const isFuture = Boolean(b?.isFuture);
+                  const isCurrent = Boolean(b?.isCurrent);
+                  const pct = isFuture
+                    ? 3
+                    : Math.max(val > 0 ? 10 : 3, Math.round((val / maxChartVal) * 100));
                   const showLabel =
                     chartPeriod === 'weekly' ||
-                    ((chartPeriod === 'hourly' || chartPeriod === 'daily') && (i % 2 === 0 || i === activeSeries.length - 1));
+                    (chartPeriod === 'hourly' &&
+                      (typeof b?.startHour === 'number'
+                        ? b.startHour % 6 === 0
+                        : i % 2 === 0 || i === activeSeries.length - 1)) ||
+                    (chartPeriod === 'daily' && (i % 2 === 0 || i === activeSeries.length - 1));
+                  const isDayDivider = chartPeriod === 'hourly' && b?.isDayStart && i > 0;
                   return (
                     <div
-                      key={i}
-                      className="traffic-bar-col"
-                      title={`${b.rangeLabel || b.label}: ${b.visitors} DAU · ${b.completed} concluídos (Clássico ${b.classicCompleted} / Júnior ${b.sub15Completed}) · ${b.whatsappShares} partilhas`}
+                      key={b?.key || i}
+                      className={`traffic-bar-col ${isDayDivider ? 'is-day-divider' : ''} ${isFuture ? 'is-future' : ''} ${isCurrent ? 'is-current' : ''}`}
+                      title={
+                        isFuture
+                          ? `${b.rangeLabel || b.label} (ainda por decorrer)`
+                          : `${b.rangeLabel || b.label}${isCurrent ? ' · em curso' : ''}: ${b.visitors} DAU · ${b.completed} concluídos (Clássico ${b.classicCompleted} / Júnior ${b.sub15Completed}) · ${b.whatsappShares} partilhas`
+                      }
                     >
-                      <span className="traffic-bar-val">{val > 0 ? val : ''}</span>
+                      <span className="traffic-bar-val">{!isFuture && val > 0 ? val : ''}</span>
                       <div
                         className="traffic-bar-fill"
                         style={{
                           height: `${pct}%`,
                           background: chartColor,
-                          maxWidth: chartPeriod === 'weekly' ? '44px' : chartPeriod === 'hourly' ? '18px' : '20px',
+                          maxWidth: chartPeriod === 'weekly' ? '44px' : chartPeriod === 'hourly' ? '14px' : '20px',
                         }}
                       />
                       <span className="traffic-bar-label">{showLabel ? b.label : ''}</span>
