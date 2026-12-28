@@ -1512,6 +1512,7 @@ app.post('/api/journeys/:id/complete', requireAuth, async (req, res) => {
         const km = resolveVerifiedKm({
           journeyId: journey.id,
           qIdx: i,
+          question: q,
           matchedAnswer: matched.answer,
           submitted,
           qCounts: qMap,
@@ -1909,6 +1910,7 @@ app.post('/api/leaderboard/guest-submit', async (req, res) => {
         totalKm += resolveVerifiedKm({
           journeyId: journey.id,
           qIdx: i,
+          question: q,
           matchedAnswer: matched.answer,
           submitted,
           qCounts: qMap,
@@ -6671,7 +6673,7 @@ app.post('/api/live-rooms/:code/answer', async (req, res) => {
 // =========================================================================
 // 1v1 CHALLENGES ("Desafia um Amigo" · ?desafio=XXXX)
 // =========================================================================
-const VALID_KM_TIERS = new Set([0, 10, 25, 40, 55, 75, 100]);
+const VALID_KM_TIERS = new Set([0, 10, 15, 25, 40, 55, 75, 100]);
 
 function escapeHtmlAttr(str) {
   return String(str || '')
@@ -6732,20 +6734,25 @@ app.post('/api/challenges', optionalAuth, async (req, res) => {
       let km = 0;
 
       if (a.matched && candidate) {
-        const hit = (q.answers || []).find(
+        let hitAnswer = (q.answers || []).find(
           (opt) => normalizePt(opt.name) === normalizePt(candidate)
         );
-        if (hit) {
+        if (!hitAnswer) {
+          const m = matchAnswer(q, candidate, { relaxedSpelling: Boolean(journey.isSub15) });
+          if (m.status === 'matched') hitAnswer = m.answer;
+        }
+        if (hitAnswer) {
           matched = true;
-          canonicalName = hit.name;
-          km = Number(hit.km) || 0;
-        } else {
-          const m = matchAnswer(q, candidate);
-          if (m.status === 'matched') {
-            matched = true;
-            canonicalName = m.answer.name;
-            km = Number(m.answer.km) || 0;
-          }
+          canonicalName = hitAnswer.name;
+          km = resolveVerifiedKm({
+            journeyId: journey.id,
+            qIdx: idx,
+            question: q,
+            matchedAnswer: hitAnswer,
+            submitted: a,
+            qCounts: journey.answerCounts?.[String(idx)] || {},
+            excludeSelf: true,
+          });
         }
       }
 
@@ -6918,29 +6925,46 @@ app.post('/api/sync-guest-runs', requireAuth, async (req, res) => {
         continue;
       }
 
-      // Server-validate each guest answer against canonical answers (anti-tamper)
+      // Server-validate each guest answer using resolveVerifiedKm (honoring signed kmSeal from /check)
+      const byQIdx = new Map();
+      for (const item of r.answers || []) {
+        const qi = Number(item?.questionIndex);
+        if (Number.isInteger(qi) && qi >= 0 && qi < (journey.questions || []).length) {
+          const prevItem = byQIdx.get(qi);
+          if (!prevItem || (item?.matched && !prevItem?.matched)) {
+            byQIdx.set(qi, item);
+          }
+        }
+      }
+      const answerCounts = journey.answerCounts || {};
+
       const validatedAnswers = journey.questions.map((q, idx) => {
-        const a = r.answers[idx] || {};
+        const a = byQIdx.get(idx) ?? r.answers[idx] ?? {};
         const candidate = String(a.canonicalName || a.answerText || '').trim();
         let matched = false;
         let canonicalName = null;
         let km = 0;
 
         if (a.matched && candidate) {
-          const hit = (q.answers || []).find(
+          let hitAnswer = (q.answers || []).find(
             (opt) => normalizePt(opt.name) === normalizePt(candidate)
           );
-          if (hit) {
+          if (!hitAnswer) {
+            const m = matchAnswer(q, candidate, { relaxedSpelling: Boolean(journey.isSub15) });
+            if (m.status === 'matched') hitAnswer = m.answer;
+          }
+          if (hitAnswer) {
             matched = true;
-            canonicalName = hit.name;
-            km = Number(hit.km) || 0;
-          } else {
-            const m = matchAnswer(q, candidate);
-            if (m.status === 'matched') {
-              matched = true;
-              canonicalName = m.answer.name;
-              km = Number(m.answer.km) || 0;
-            }
+            canonicalName = hitAnswer.name;
+            km = resolveVerifiedKm({
+              journeyId: journey.id,
+              qIdx: idx,
+              question: q,
+              matchedAnswer: hitAnswer,
+              submitted: a,
+              qCounts: answerCounts[String(idx)] || {},
+              excludeSelf: true,
+            });
           }
         }
         if (!VALID_KM_TIERS.has(km)) km = 0;
