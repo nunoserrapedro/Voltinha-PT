@@ -682,38 +682,75 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'voltinha', database: firebaseConfig.firestoreDatabaseId });
 });
 
+const PUBLIC_CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+let publicConfigCacheData = null;
+let publicConfigCacheAt = 0;
+let publicConfigCacheInFlight = null;
+
+function invalidatePublicConfigCache() {
+  publicConfigCacheData = null;
+  publicConfigCacheAt = 0;
+}
+
+function buildPublicConfigResponse(stored = {}) {
+  return {
+    adsenseClient: stored.adsenseClient || process.env.ADSENSE_CLIENT || 'ca-pub-6640802829199496',
+    adsenseSlot: stored.adsenseSlot || process.env.ADSENSE_SLOT || '',
+    ga4MeasurementId: stored.ga4MeasurementId || process.env.GA4_MEASUREMENT_ID || 'GTM-W4VMLM8Q',
+    fcmVapidKey: stored.fcmVapidKey || process.env.FCM_VAPID_KEY || '',
+    whatsappChannelUrl: stored.whatsappChannelUrl || process.env.WHATSAPP_CHANNEL_URL || '',
+    bicaUrl: stored.bicaUrl || process.env.BICA_URL || '',
+    mbwayNote: stored.mbwayNote || process.env.MBWAY_NOTE || '',
+    sponsorName: stored.sponsorName || '',
+    sponsorTagline: stored.sponsorTagline || '',
+    sponsorUrl: stored.sponsorUrl || '',
+    percentThreshold: PERCENT_THRESHOLD,
+  };
+}
+
+async function getPublicAppConfig(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && publicConfigCacheData && now - publicConfigCacheAt < PUBLIC_CONFIG_CACHE_TTL_MS) {
+    return publicConfigCacheData;
+  }
+  if (!forceRefresh && publicConfigCacheInFlight) {
+    return publicConfigCacheInFlight;
+  }
+  const reqPromise = db
+    .collection('appConfig')
+    .doc('public')
+    .get()
+    .then((snap) => {
+      const cfg = buildPublicConfigResponse(snap.exists ? snap.data() : {});
+      publicConfigCacheData = cfg;
+      publicConfigCacheAt = Date.now();
+      return cfg;
+    })
+    .finally(() => {
+      if (publicConfigCacheInFlight === reqPromise) {
+        publicConfigCacheInFlight = null;
+      }
+    });
+  publicConfigCacheInFlight = reqPromise;
+  return reqPromise;
+}
+
+function pickSub15JourneyForDate(allJourneys, todayLisbonStr) {
+  const sub15Pool = (allJourneys || [])
+    .filter((j) => j.isSub15 && !j.isThemedPack)
+    .sort((a, b) => (a.number || 0) - (b.number || 0));
+  if (sub15Pool.length === 0) return null;
+  const dayIndex = Math.floor(Date.parse(`${todayLisbonStr}T00:00:00Z`) / 86400000);
+  return sub15Pool[((dayIndex % sub15Pool.length) + sub15Pool.length) % sub15Pool.length];
+}
+
 app.get('/api/config', async (_req, res) => {
   try {
-    const snap = await db.collection('appConfig').doc('public').get();
-    const stored = snap.exists ? snap.data() : {};
-    return res.json({
-      adsenseClient: stored.adsenseClient || process.env.ADSENSE_CLIENT || 'ca-pub-6640802829199496',
-      adsenseSlot: stored.adsenseSlot || process.env.ADSENSE_SLOT || '',
-      ga4MeasurementId: stored.ga4MeasurementId || process.env.GA4_MEASUREMENT_ID || 'GTM-W4VMLM8Q',
-      fcmVapidKey: stored.fcmVapidKey || process.env.FCM_VAPID_KEY || '',
-      whatsappChannelUrl: stored.whatsappChannelUrl || process.env.WHATSAPP_CHANNEL_URL || '',
-      bicaUrl: stored.bicaUrl || process.env.BICA_URL || '',
-      mbwayNote: stored.mbwayNote || process.env.MBWAY_NOTE || '',
-      sponsorName: stored.sponsorName || '',
-      sponsorTagline: stored.sponsorTagline || '',
-      sponsorUrl: stored.sponsorUrl || '',
-      percentThreshold: PERCENT_THRESHOLD,
-    });
+    const cfg = await getPublicAppConfig();
+    return res.json(cfg);
   } catch (err) {
     console.error('GET /api/config error:', err);
-    return res.json({
-      adsenseClient: process.env.ADSENSE_CLIENT || 'ca-pub-6640802829199496',
-      adsenseSlot: process.env.ADSENSE_SLOT || '',
-      ga4MeasurementId: process.env.GA4_MEASUREMENT_ID || 'GTM-W4VMLM8Q',
-      fcmVapidKey: process.env.FCM_VAPID_KEY || '',
-      whatsappChannelUrl: process.env.WHATSAPP_CHANNEL_URL || '',
-      bicaUrl: process.env.BICA_URL || '',
-      mbwayNote: process.env.MBWAY_NOTE || '',
-      sponsorName: '',
-      sponsorTagline: '',
-      sponsorUrl: '',
-      percentThreshold: PERCENT_THRESHOLD,
-    });
+    return res.json(buildPublicConfigResponse({}));
   }
 });
 
@@ -725,13 +762,8 @@ app.get('/api/journeys/today', optionalAuth, async (req, res) => {
     let journey = todayJourney;
 
     if (isSub15Mode) {
-      const sub15Pool = (allJourneys || [])
-        .filter((j) => j.isSub15 && !j.isThemedPack)
-        .sort((a, b) => (a.number || 0) - (b.number || 0));
-      if (sub15Pool.length > 0) {
-        const dayIndex = Math.floor(Date.parse(`${todayLisbonStr}T00:00:00Z`) / 86400000);
-        journey = sub15Pool[((dayIndex % sub15Pool.length) + sub15Pool.length) % sub15Pool.length];
-      }
+      const sub15 = pickSub15JourneyForDate(allJourneys, todayLisbonStr);
+      if (sub15) journey = sub15;
     }
 
     if (!journey) {
@@ -741,17 +773,19 @@ app.get('/api/journeys/today', optionalAuth, async (req, res) => {
     let existingRun = null;
     let newlyApprovedAppeals = [];
     if (req.user) {
-      const runSnap = await db.collection('journeyRuns').doc(`${req.user.uid}_${journey.id}`).get();
+      const [runSnap, appealsSnap] = await Promise.all([
+        db.collection('journeyRuns').doc(`${req.user.uid}_${journey.id}`).get(),
+        db
+          .collection('answerAppeals')
+          .where('ownerId', '==', req.user.uid)
+          .where('status', '==', 'approved')
+          .where('notified', '==', false)
+          .limit(5)
+          .get(),
+      ]);
       if (runSnap.exists) {
         existingRun = runSnap.data();
       }
-      const appealsSnap = await db
-        .collection('answerAppeals')
-        .where('ownerId', '==', req.user.uid)
-        .where('status', '==', 'approved')
-        .where('notified', '==', false)
-        .limit(5)
-        .get();
       newlyApprovedAppeals = appealsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     }
 
@@ -4647,6 +4681,7 @@ app.post('/api/curator/config', requireAuth, requireAdmin, async (req, res) => {
         .collection('appConfig')
         .doc('public')
         .set({ ga4MeasurementId: cleanGa4, updatedAt: new Date().toISOString() }, { merge: true });
+      invalidatePublicConfigCache();
       return res.json({ ok: true, config: { ga4MeasurementId: cleanGa4 } });
     }
 
@@ -4664,6 +4699,7 @@ app.post('/api/curator/config', requireAuth, requireAdmin, async (req, res) => {
           },
           { merge: true }
         );
+      invalidatePublicConfigCache();
       return res.json({
         ok: true,
         config: { fcmVapidKey: cleanVapid, whatsappChannelUrl: cleanWaChannel },
@@ -4690,6 +4726,7 @@ app.post('/api/curator/config', requireAuth, requireAdmin, async (req, res) => {
       next.whatsappChannelUrl = cleanUrl(req.body.whatsappChannelUrl);
     }
     await db.collection('appConfig').doc('public').set(next, { merge: true });
+    invalidatePublicConfigCache();
     return res.json({ ok: true, config: next });
   } catch (err) {
     console.error('POST /api/curator/config error:', err);
@@ -6403,6 +6440,7 @@ app.delete('/api/curator/journeys/:id', requireAuth, requireAdmin, async (req, r
       return res.status(400).json({ error: 'Só é possível remover jornadas futuras que ainda não abriram.' });
     }
     await ref.delete();
+    invalidateJourneysCache();
     return res.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/curator/journeys/:id error:', err);
@@ -8138,46 +8176,116 @@ app.post('/api/lynx-avatar', optionalAuth, async (req, res) => {
   }
 });
 
-// Serve built Vite SPA (with dynamic WhatsApp/OG preview for ?desafio= links)
+async function buildClientBootstrapPayload(timeoutMs = 800) {
+  const fetchTask = Promise.all([
+    getLisbonPartition(),
+    getPublicAppConfig().catch(() => buildPublicConfigResponse({})),
+  ])
+    .then(([part, appConfig]) => {
+      const classicJourney = part.todayJourney ? stripAnswers(part.todayJourney) : null;
+      const sub15Raw = pickSub15JourneyForDate(part.all, part.todayLisbonStr) || part.todayJourney;
+      const sub15Journey = sub15Raw ? stripAnswers(sub15Raw) : null;
+      return {
+        todayLisbonStr: part.todayLisbonStr,
+        msUntilLisbonMidnight: getMsUntilLisbonMidnight(),
+        classicJourney,
+        sub15Journey,
+        appConfig,
+      };
+    })
+    .catch(() => null);
+
+  return Promise.race([
+    fetchTask,
+    new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+  ]);
+}
+
+function serializeBootstrapScript(payload) {
+  if (!payload || !payload.classicJourney) return '';
+  const safeJson = JSON.stringify(payload)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+  return `<script>window.__VOLTINHA_BOOTSTRAP__=${safeJson};</script>`;
+}
+
+// Serve built Vite SPA (with dynamic WhatsApp/OG preview for ?desafio= links & instant HTML bootstrap)
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
   const indexHtmlPath = path.join(distDir, 'index.html');
-  app.use(express.static(distDir, { index: false }));
+  let cachedIndexHtml = null;
+  const getIndexHtmlTemplate = () => {
+    if (!cachedIndexHtml) {
+      cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+    }
+    return cachedIndexHtml;
+  };
+
+  app.use(
+    express.static(distDir, {
+      index: false,
+      setHeaders(res, filePath) {
+        const rel = path.relative(distDir, filePath).replace(/\\/g, '/');
+        if (rel.startsWith('assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (
+          rel.startsWith('images/') ||
+          /\.(png|jpg|jpeg|webp|svg|ico|gif)$/i.test(rel)
+        ) {
+          res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+        }
+      },
+    })
+  );
+
   app.get('*', async (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
-    const rawDesafio = typeof req.query.desafio === 'string' ? req.query.desafio.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
-    if (rawDesafio && rawDesafio.length >= 4 && rawDesafio.length <= 12) {
-      try {
-        const snap = await db.collection('challenges').doc(rawDesafio).get();
-        if (snap.exists) {
-          const ch = snap.data();
-          const numStr = String(ch.journeyNumber || ch.journeyId).padStart(3, '0');
-          const ogTitle = escapeHtmlAttr(
-            `⚔️ ${ch.challengerName} fez ${ch.totalKm} km na Voltinha #${numStr}!`
-          );
-          const ogDesc = escapeHtmlAttr(
-            `Consegues bater os ${ch.totalKm} km de ${ch.challengerName} em "${ch.theme}"? 7 perguntas sobre Portugal em 3 minutos.`
-          );
-          let html = fs.readFileSync(indexHtmlPath, 'utf8');
-          html = html
-            .replace(/<title>[^<]*<\/title>/, `<title>${ogTitle}</title>`)
-            .replace(
-              /<meta[^>]*property="og:title"[^>]*>/,
-              `<meta property="og:title" content="${ogTitle}" />`
-            )
-            .replace(
-              /<meta[^>]*property="og:description"[^>]*>/,
-              `<meta property="og:description" content="${ogDesc}" />`
-            );
-          res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-          return res.type('html').send(html);
-        }
-      } catch (err) {
-        console.warn('OG challenge lookup failed:', err?.message);
-      }
+    let html = getIndexHtmlTemplate();
+    const rawDesafio =
+      typeof req.query.desafio === 'string'
+        ? req.query.desafio.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+        : '';
+
+    const [bootstrapPayload, challengeSnap] = await Promise.all([
+      buildClientBootstrapPayload(),
+      rawDesafio && rawDesafio.length >= 4 && rawDesafio.length <= 12
+        ? db.collection('challenges').doc(rawDesafio).get().catch((err) => {
+            console.warn('OG challenge lookup failed:', err?.message);
+            return null;
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (challengeSnap && challengeSnap.exists) {
+      const ch = challengeSnap.data();
+      const numStr = String(ch.journeyNumber || ch.journeyId).padStart(3, '0');
+      const ogTitle = escapeHtmlAttr(
+        `⚔️ ${ch.challengerName} fez ${ch.totalKm} km na Voltinha #${numStr}!`
+      );
+      const ogDesc = escapeHtmlAttr(
+        `Consegues bater os ${ch.totalKm} km de ${ch.challengerName} em "${ch.theme}"? 7 perguntas sobre Portugal em 3 minutos.`
+      );
+      html = html
+        .replace(/<title>[^<]*<\/title>/, `<title>${ogTitle}</title>`)
+        .replace(
+          /<meta[^>]*property="og:title"[^>]*>/,
+          `<meta property="og:title" content="${ogTitle}" />`
+        )
+        .replace(
+          /<meta[^>]*property="og:description"[^>]*>/,
+          `<meta property="og:description" content="${ogDesc}" />`
+        );
     }
+
+    const bootstrapTag = serializeBootstrapScript(bootstrapPayload);
+    if (bootstrapTag) {
+      html = html.replace('</head>', `${bootstrapTag}</head>`);
+    }
+
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
-    return res.sendFile(indexHtmlPath);
+    return res.type('html').send(html);
   });
 }
 
@@ -8186,4 +8294,11 @@ const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 
 app.listen(PORT, HOST, () => {
   console.log(`Voltinha server listening at http://localhost:${PORT}`);
+  // Proactively warm Firestore caches on container start so the first visitor hits memory
+  getLisbonPartition().catch((err) => {
+    console.warn('Warmup journeys cache skipped:', err?.message || err);
+  });
+  getPublicAppConfig().catch((err) => {
+    console.warn('Warmup public config cache skipped:', err?.message || err);
+  });
 });

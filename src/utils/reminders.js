@@ -1,4 +1,3 @@
-import { getMessaging, getToken, isSupported } from 'firebase/messaging';
 import { app, apiFetch } from '../firebase.js';
 
 const PUSH_SUB_KEY = 'voltinha_push_subscribed_v1';
@@ -89,6 +88,7 @@ export async function subscribeToDailyPush({ vapidKey = '', preferredHour = 20 }
     throw new Error('Permissão de notificações recusada. Podes ativar nas definições do navegador ou usar o Calendário.');
   }
 
+  const { getMessaging, getToken, isSupported } = await import('firebase/messaging');
   const supported = await isSupported().catch(() => false);
   if (!supported || !('serviceWorker' in navigator)) {
     throw new Error('Notificações em segundo plano não suportadas neste dispositivo. Usa o Lembrete no Calendário!');

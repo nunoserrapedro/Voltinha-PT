@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -22,10 +22,11 @@ import { CATEGORIES } from '../data/categories.js';
 import { apiFetch } from '../firebase.js';
 import AzulejoDivider from './AzulejoDivider.jsx';
 import { AdSenseSlot, BicaSupportCard } from './MonetizationWidgets.jsx';
-import JourneyScheduler from './JourneyScheduler.jsx';
-import TrafficDashboard from './TrafficDashboard.jsx';
 import DailyReminderCard from './DailyReminderCard.jsx';
 import { VISUAL_THEMES } from '../utils/guestStorage.js';
+
+const JourneyScheduler = lazy(() => import('./JourneyScheduler.jsx'));
+const TrafficDashboard = lazy(() => import('./TrafficDashboard.jsx'));
 
 const PT_SHORT_MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
@@ -748,15 +749,19 @@ export function MoreView({
           </div>
 
           {curatorSubtab === 'traffic' && (
-            <TrafficDashboard appConfig={appConfig} onConfigSaved={onConfigSaved} />
+            <Suspense fallback={<div className="card" style={{ padding: '1.5rem', color: 'var(--ink-muted)' }}>A carregar tráfego…</div>}>
+              <TrafficDashboard appConfig={appConfig} onConfigSaved={onConfigSaved} />
+            </Suspense>
           )}
 
           {curatorSubtab === 'scheduler' && (
-            <JourneyScheduler
-              importedSuggestion={importedSuggestion}
-              onClearImport={() => setImportedSuggestion(null)}
-              onJourneyScheduled={onJourneyScheduled}
-            />
+            <Suspense fallback={<div className="card" style={{ padding: '1.5rem', color: 'var(--ink-muted)' }}>A carregar agendamento…</div>}>
+              <JourneyScheduler
+                importedSuggestion={importedSuggestion}
+                onClearImport={() => setImportedSuggestion(null)}
+                onJourneyScheduled={onJourneyScheduled}
+              />
+            </Suspense>
           )}
 
           {curatorSubtab === 'missed' && (

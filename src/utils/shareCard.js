@@ -1,4 +1,3 @@
-import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 import { getRouteById } from '../data/routes.js';
 
 const PNG_W = 1080;
@@ -688,6 +687,7 @@ export async function generatePostalCard({
 
   if (variant === 'road_movie') {
     try {
+      const { GIFEncoder, quantize, applyPalette } = await import('gifenc');
       const gifCanvas = document.createElement('canvas');
       gifCanvas.width = GIF_W;
       gifCanvas.height = GIF_H;

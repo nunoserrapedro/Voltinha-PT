@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Clock,
@@ -29,7 +29,6 @@ import { getAnonSessionId, trackEvent } from '../utils/analytics.js';
 import RoadTrack from './RoadTrack.jsx';
 import { SheepClassicIcon, SheepJovemIcon } from './ModeIcons.jsx';
 import { PortugueseRoadScene } from './PortugueseScenes.jsx';
-import PortugalRouteMap from './PortugalRouteMap.jsx';
 import AzulejoDivider from './AzulejoDivider.jsx';
 import { AdSenseSlot, BicaSupportCard } from './MonetizationWidgets.jsx';
 import { PopSurfHeroSvg } from './GameIcons.jsx';
@@ -41,8 +40,10 @@ import {
   DuelComparisonCard,
   ViralSharePanel,
 } from './ViralShareAndDuel.jsx';
-import DailyReminderCard from './DailyReminderCard.jsx';
-import LynxCelebrationModal from './LynxCelebrationModal.jsx';
+
+const PortugalRouteMap = lazy(() => import('./PortugalRouteMap.jsx'));
+const DailyReminderCard = lazy(() => import('./DailyReminderCard.jsx'));
+const LynxCelebrationModal = lazy(() => import('./LynxCelebrationModal.jsx'));
 
 const QUESTION_SECONDS = 30;
 const SUB15_QUESTION_SECONDS = 45;
@@ -233,6 +234,7 @@ export default function PlayView({
   const [guestRankSaved, setGuestRankSaved] = useState(null); // { nickname, todayKm }
   const [guestRankError, setGuestRankError] = useState('');
   const [showQuickGuide, setShowQuickGuide] = useState(false);
+  const [routeMapOpen, setRouteMapOpen] = useState(false);
   const [lynxModalData, setLynxModalData] = useState(null);
 
   const inputRef = useRef(null);
@@ -871,20 +873,29 @@ export default function PlayView({
         </section>
 
         {/* Collapsed single-line "Percurso de hoje" with arrow (no map) */}
-        <details className="voltinha-accordion home-route-accordion">
+        <details
+          className="voltinha-accordion home-route-accordion"
+          onToggle={(e) => {
+            if (e.currentTarget.open) setRouteMapOpen(true);
+          }}
+        >
           <summary className="voltinha-accordion-summary">
             <span>Percurso de hoje</span>
           </summary>
           <div className="voltinha-accordion-body">
-            <PortugalRouteMap
-              routeId={journey.routeId}
-              avatarId={avatarId}
-              km={
-                interruptedRun
-                  ? interruptedRun.answers.reduce((s, a) => s + (a?.km || 0), 0)
-                  : 0
-              }
-            />
+            {routeMapOpen && (
+              <Suspense fallback={<div style={{ padding: '1rem', textAlign: 'center', color: 'var(--ink-muted)' }}>A carregar percurso…</div>}>
+                <PortugalRouteMap
+                  routeId={journey.routeId}
+                  avatarId={avatarId}
+                  km={
+                    interruptedRun
+                      ? interruptedRun.answers.reduce((s, a) => s + (a?.km || 0), 0)
+                      : 0
+                  }
+                />
+              </Suspense>
+            )}
           </div>
         </details>
 
@@ -1213,14 +1224,18 @@ export default function PlayView({
           )}
         </div>
 
-        <LynxCelebrationModal
-          open={Boolean(lynxModalData)}
-          journey={journey}
-          category={lynxModalData?.category || ''}
-          playerName={profile?.nickname || user?.displayName || guestNick || ''}
-          avatarId={avatarId}
-          onClose={() => setLynxModalData(null)}
-        />
+        {lynxModalData && (
+          <Suspense fallback={null}>
+            <LynxCelebrationModal
+              open
+              journey={journey}
+              category={lynxModalData.category || ''}
+              playerName={profile?.nickname || user?.displayName || guestNick || ''}
+              avatarId={avatarId}
+              onClose={() => setLynxModalData(null)}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -1477,7 +1492,9 @@ export default function PlayView({
       </section>
 
       <div className="results-accordions-group">
-        <DailyReminderCard appConfig={appConfig} compact />
+        <Suspense fallback={null}>
+          <DailyReminderCard appConfig={appConfig} compact />
+        </Suspense>
 
       {revealData?.whatPortugalSaid && (
         <details className="card voltinha-accordion voltinha-accordion-card">
@@ -1736,14 +1753,18 @@ export default function PlayView({
       <BicaSupportCard config={appConfig} compact />
       <AdSenseSlot config={appConfig} placement="results" />
 
-      <LynxCelebrationModal
-        open={Boolean(lynxModalData)}
-        journey={journey}
-        category={lynxModalData?.category || ''}
-        playerName={profile?.nickname || user?.displayName || guestNick || ''}
-        avatarId={avatarId}
-        onClose={() => setLynxModalData(null)}
-      />
+      {lynxModalData && (
+        <Suspense fallback={null}>
+          <LynxCelebrationModal
+            open
+            journey={journey}
+            category={lynxModalData.category || ''}
+            playerName={profile?.nickname || user?.displayName || guestNick || ''}
+            avatarId={avatarId}
+            onClose={() => setLynxModalData(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

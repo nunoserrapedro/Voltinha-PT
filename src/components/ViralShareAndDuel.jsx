@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { ANIMAL_BY_ID, NO_MATCH_ANIMAL } from '../data/animals.js';
 import { apiFetch } from '../firebase.js';
-import { generatePostalCard, shareOrDownloadPostal } from '../utils/shareCard.js';
 import { trackEvent } from '../utils/analytics.js';
 
 export const VOLTINHA_SHARE_SLOGAN =
@@ -502,6 +501,7 @@ export function ViralSharePanel({
     if (postal && postal.cacheSig === cacheSig) return postal;
     setGeneratingPostal(true);
     try {
+      const { generatePostalCard } = await import('../utils/shareCard.js');
       const card = await generatePostalCard({
         journey,
         answers,
@@ -528,6 +528,7 @@ export function ViralSharePanel({
   async function handleSharePostalFile() {
     const card = await ensurePostal();
     if (!card?.blob) return;
+    const { shareOrDownloadPostal } = await import('../utils/shareCard.js');
     const result = await shareOrDownloadPostal({
       blob: card.blob,
       fileName: card.fileName,

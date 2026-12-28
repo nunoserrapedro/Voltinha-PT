@@ -1,36 +1,64 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-import {
-  initializeAppCheck,
-  ReCaptchaEnterpriseProvider,
-  getToken as getAppCheckToken,
-} from 'firebase/app-check';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-const APP_CHECK_SITE_KEY = '6Lf-PlIuAAAAAIKyc1xXlB52Q5QDfHz7YzsvtKUp';
-let appCheckInstance = null;
+let firestorePromise = null;
+export function getFirestoreDb() {
+  if (!firestorePromise) {
+    firestorePromise = import('firebase/firestore').then(({ getFirestore }) =>
+      getFirestore(app, firebaseConfig.firestoreDatabaseId)
+    );
+  }
+  return firestorePromise;
+}
 
+const APP_CHECK_SITE_KEY = '6Lf-PlIuAAAAAIKyc1xXlB52Q5QDfHz7YzsvtKUp';
+let appCheckPromise = null;
+
+function ensureAppCheck() {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (!appCheckPromise) {
+    appCheckPromise = import('firebase/app-check')
+      .then(({ initializeAppCheck, ReCaptchaEnterpriseProvider, getToken }) => {
+        const instance = initializeAppCheck(app, {
+          provider: new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY),
+          isTokenAutoRefreshEnabled: true,
+        });
+        return { instance, getToken };
+      })
+      .catch((err) => {
+        console.warn('[AppCheck] init skipped:', err?.message || err);
+        return null;
+      });
+  }
+  return appCheckPromise;
+}
+
+// Warm App Check gently after initial paint so reCAPTCHA never blocks first render
 if (typeof window !== 'undefined') {
-  try {
-    appCheckInstance = initializeAppCheck(app, {
-      provider: new ReCaptchaEnterpriseProvider(APP_CHECK_SITE_KEY),
-      isTokenAutoRefreshEnabled: true,
-    });
-  } catch (err) {
-    console.warn('[AppCheck] init skipped:', err?.message || err);
+  const scheduleWarm = () => {
+    setTimeout(() => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => ensureAppCheck(), { timeout: 4000 });
+      } else {
+        ensureAppCheck();
+      }
+    }, 2200);
+  };
+  if (document.readyState === 'complete') {
+    scheduleWarm();
+  } else {
+    window.addEventListener('load', scheduleWarm, { once: true });
   }
 }
 
 async function getSafeAppCheckToken() {
-  if (!appCheckInstance) return '';
   try {
     const res = await Promise.race([
-      getAppCheckToken(appCheckInstance, false),
+      ensureAppCheck().then((ac) => (ac ? ac.getToken(ac.instance, false) : null)),
       new Promise((resolve) => setTimeout(() => resolve(null), 1800)),
     ]);
     return res?.token || '';
@@ -119,7 +147,7 @@ export async function apiFetch(url, options = {}) {
 
   // Silently attach Firebase App Check token on AI-backed endpoints
   if (
-    appCheckInstance &&
+    typeof window !== 'undefined' &&
     typeof url === 'string' &&
     (url.includes('/api/lynx-avatar') ||
       url.includes('/check') ||
