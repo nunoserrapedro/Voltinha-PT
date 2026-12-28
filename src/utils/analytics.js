@@ -110,6 +110,46 @@ export function trackEvent(eventType, { mode = 'today', label = '' } = {}) {
 }
 
 const SOURCE_KEY = 'voltinha_traffic_source_v1';
+const FIRST_SEEN_KEY = 'voltinha_first_seen_v1';
+const SESSION_IS_NEW_KEY = 'voltinha_session_is_new_v1';
+
+export function detectIsNewVisitor() {
+  if (typeof window === 'undefined') return false;
+  try {
+    const cached = window.sessionStorage.getItem(SESSION_IS_NEW_KEY);
+    if (cached === '1') return true;
+    if (cached === '0') return false;
+
+    const returningKeys = [
+      FIRST_SEEN_KEY,
+      'voltinha_guest_id',
+      'voltinha_guest_runs_v1',
+      'voltinha_completed_runs_v1',
+      'voltinha_inprogress_v1',
+      'voltinha_garage_v1',
+      'terriola_guest_id',
+    ];
+    const hasPriorHistory = returningKeys.some((k) => {
+      try {
+        return Boolean(window.localStorage.getItem(k));
+      } catch {
+        return false;
+      }
+    });
+    const isNew = !hasPriorHistory;
+    try {
+      if (!window.localStorage.getItem(FIRST_SEEN_KEY)) {
+        window.localStorage.setItem(FIRST_SEEN_KEY, new Date().toISOString());
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    window.sessionStorage.setItem(SESSION_IS_NEW_KEY, isNew ? '1' : '0');
+    return isNew;
+  } catch {
+    return false;
+  }
+}
 
 export function detectTrafficSource() {
   if (typeof window === 'undefined') return 'direct';
@@ -201,6 +241,7 @@ export function sendTelemetryPing({ event = null, mode = 'today' } = {}) {
   const sessionId = getAnonSessionId();
   const device = detectDeviceType();
   const source = detectTrafficSource();
+  const isNewVisitor = detectIsNewVisitor();
   let tz = '';
   try {
     tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
@@ -215,6 +256,7 @@ export function sendTelemetryPing({ event = null, mode = 'today' } = {}) {
       mode,
       device,
       source,
+      isNewVisitor,
       tz,
     }),
   })

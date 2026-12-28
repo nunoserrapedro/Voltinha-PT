@@ -84,6 +84,7 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
   const [chartMetric, setChartMetric] = useState('visitors'); // 'visitors' | 'completed' | 'whatsappShares'
   const [selectedSlotHour, setSelectedSlotHour] = useState(null); // 0,3,6,9,12,15,18,21 for 3-day slot compare
   const [sourceWindow, setSourceWindow] = useState('d7'); // 'h24' | 'd7' | 'd28'
+  const [sourceAudience, setSourceAudience] = useState('all'); // 'all' | 'new'
   const [recentFilter, setRecentFilter] = useState('all'); // 'all' | 'classic' | 'sub15' | 'special'
 
   const [ga4Input, setGa4Input] = useState(appConfig.ga4MeasurementId || '');
@@ -919,7 +920,10 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
 
       {/* Traffic Sources / Referrers / UTM Card */}
       {data && (() => {
-        const rows = data.trafficSources?.[sourceWindow] || [];
+        const rows =
+          sourceAudience === 'new'
+            ? data.trafficSourcesNew?.[sourceWindow] || []
+            : data.trafficSources?.[sourceWindow] || [];
         const totalVis = Math.max(1, rows.reduce((s, r) => s + (r.visitors || 0), 0));
         return (
           <div className="card stack-md">
@@ -927,30 +931,51 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
               <div>
                 <h2 style={{ fontSize: '1.2rem' }}>🧭 Origem do Tráfego (Referrers & Links Virais)</h2>
                 <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', margin: 0 }}>
-                  De onde vêm os jogadores: WhatsApp (<code>?src=wa</code>), Salas de Grupo (<code>?grupo=</code>), Duelos (<code>?desafio=</code>), Ligas (<code>?liga=</code>), Reddit, Google ou acesso direto.
+                  {sourceAudience === 'new'
+                    ? 'Apenas 1.ª visita (novos utilizadores sem histórico prévio neste browser).'
+                    : <>De onde vêm as sessões: WhatsApp (<code>?src=wa</code>), LinkedIn, Salas, Duelos, Ligas, Google ou acesso direto.</>}
                 </p>
               </div>
-              <div className="subtabs" style={{ margin: 0 }}>
-                {[
-                  ['h24', '24h'],
-                  ['d7', '7 dias'],
-                  ['d28', '28 dias'],
-                ].map(([k, lbl]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className={`subtab ${sourceWindow === k ? 'active' : ''}`}
-                    onClick={() => setSourceWindow(k)}
-                  >
-                    {lbl}
-                  </button>
-                ))}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                <div className="subtabs" style={{ margin: 0 }}>
+                  {[
+                    ['all', 'Todas'],
+                    ['new', 'Apenas Novos'],
+                  ].map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`subtab ${sourceAudience === k ? 'active' : ''}`}
+                      onClick={() => setSourceAudience(k)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <div className="subtabs" style={{ margin: 0 }}>
+                  {[
+                    ['h24', '24h'],
+                    ['d7', '7 dias'],
+                    ['d28', '28 dias'],
+                  ].map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`subtab ${sourceWindow === k ? 'active' : ''}`}
+                      onClick={() => setSourceWindow(k)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             {rows.length === 0 ? (
               <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)', margin: 0 }}>
-                Sem dados de origem neste período ainda.
+                {sourceAudience === 'new'
+                  ? 'Sem novos utilizadores registados neste período ainda (rastreio de novos utilizadores ativo a partir de agora).'
+                  : 'Sem dados de origem neste período ainda.'}
               </p>
             ) : (
               <div className="stack-sm">
@@ -959,11 +984,13 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                   const barColor =
                     r.source === 'whatsapp'
                       ? '#16a34a'
-                      : r.source === 'grupo' || r.source === 'desafio' || r.source === 'liga'
-                        ? 'var(--terracotta)'
-                        : r.source === 'reddit'
-                          ? '#ea580c'
-                          : 'var(--azulejo)';
+                      : r.source === 'linkedin'
+                        ? '#0A66C2'
+                        : r.source === 'grupo' || r.source === 'desafio' || r.source === 'liga'
+                          ? 'var(--terracotta)'
+                          : r.source === 'reddit'
+                            ? '#ea580c'
+                            : 'var(--azulejo)';
                   return (
                     <div key={r.source} className="stack-sm" style={{ gap: '0.24rem' }}>
                       <div className="row-between" style={{ fontSize: '0.86rem', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -971,7 +998,7 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                           <strong>{SOURCE_LABELS[r.source] || `🏷️ ${r.source}`}</strong>
                         </span>
                         <span style={{ color: 'var(--ink-muted)', fontSize: '0.82rem' }}>
-                          <strong>{r.visitors}</strong> únicos ({pct}%) · 🏁 <strong>{r.completed || 0}</strong> concluídos · 💬 <strong>{r.whatsappShares || 0}</strong> partilhas
+                          <strong>{r.visitors}</strong> {sourceAudience === 'new' ? 'novos' : 'únicos'} ({pct}%) · 🏁 <strong>{r.completed || 0}</strong> concluídos · 💬 <strong>{r.whatsappShares || 0}</strong> partilhas
                         </span>
                       </div>
                       <div className="timer-bar-outer" style={{ height: '7px' }}>

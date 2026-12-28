@@ -5411,6 +5411,7 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
     const device = req.body?.device === 'mobile' ? 'mobile' : 'desktop';
     const eventType = ALLOWED_TELEMETRY_EVENTS.has(req.body?.event) ? req.body.event : null;
     const isSignedIn = Boolean(req.user);
+    const isNewVisitor = req.body?.isNewVisitor === true;
     const tz = String(req.body?.tz || '').trim().slice(0, 64);
     const rawSource = String(req.body?.source || '').trim().toLowerCase();
     let source = /^[a-z0-9_-]{2,24}$/.test(rawSource) ? rawSource : 'direct';
@@ -5441,6 +5442,7 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
       device,
       source,
       isSignedIn,
+      isNewVisitor,
       updatedAt: new Date(nowMs).toISOString(),
     };
     if (geo) {
@@ -5458,6 +5460,7 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
         device,
         source,
         isSignedIn,
+        isNewVisitor,
         atMs: nowMs,
       });
     }
@@ -5957,10 +5960,17 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
     recentItems.sort((a, b) => b.atMs - a.atMs);
     const recentPlayers = recentItems.slice(0, 30).map(({ atMs: _drop, ...rest }) => rest);
 
-    const aggregateTrafficSources = (windowMs) => {
+    const aggregateTrafficSources = (windowMs, { newOnly = false } = {}) => {
       const since = nowMs - windowMs;
-      const winSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= since);
-      const winEvents = events.filter((e) => (e.atMs || 0) >= since);
+      const winSessions = sessions.filter(
+        (s) => (s.lastSeenMs || 0) >= since && (!newOnly || s.isNewVisitor === true),
+      );
+      const allowedNewIds = newOnly ? new Set(winSessions.map((s) => s.sessionId).filter(Boolean)) : null;
+      const winEvents = events.filter(
+        (e) =>
+          (e.atMs || 0) >= since &&
+          (!newOnly || e.isNewVisitor === true || (allowedNewIds && allowedNewIds.has(e.sessionId))),
+      );
       const sessionSourceById = new Map();
       const map = new Map();
       const ensure = (src) => {
@@ -5990,6 +6000,12 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       h24: aggregateTrafficSources(MS_24H),
       d7: aggregateTrafficSources(MS_7D),
       d28: aggregateTrafficSources(MS_28D),
+    };
+
+    const trafficSourcesNew = {
+      h24: aggregateTrafficSources(MS_24H, { newOnly: true }),
+      d7: aggregateTrafficSources(MS_7D, { newOnly: true }),
+      d28: aggregateTrafficSources(MS_28D, { newOnly: true }),
     };
 
     // 6) Automated Industry Benchmarks & Top 3 "So What?" Report
@@ -6174,6 +6190,7 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       divisionSummary,
       viralFunnel,
       trafficSources,
+      trafficSourcesNew,
       benchmarkReport,
       recentPlayers,
       geoMap: {
