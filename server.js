@@ -8531,6 +8531,42 @@ function serializeBootstrapScript(payload) {
   return `<script>window.__VOLTINHA_BOOTSTRAP__=${safeJson};</script>`;
 }
 
+// Reverse-proxy Firebase Auth handler (/__/auth/* and /__/firebase/*) on voltinha.pt
+// so Google Sign-In displays "voltinha.pt" instead of "terriola-pt-game.firebaseapp.com".
+const FIREBASE_AUTH_UPSTREAM = `https://${firebaseConfig.projectId || 'terriola-pt-game'}.firebaseapp.com`;
+app.all(['/__/auth/*', '/__/firebase/*'], async (req, res) => {
+  try {
+    const upstreamUrl = `${FIREBASE_AUTH_UPSTREAM}${req.originalUrl}`;
+    const fwdHeaders = {};
+    for (const h of ['accept', 'accept-language', 'content-type', 'cookie', 'user-agent']) {
+      if (req.headers[h]) fwdHeaders[h] = req.headers[h];
+    }
+    const fetchOpts = {
+      method: req.method,
+      headers: fwdHeaders,
+      redirect: 'manual',
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.body !== undefined) {
+      fetchOpts.body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+    }
+    const upstreamRes = await fetch(upstreamUrl, fetchOpts);
+    res.status(upstreamRes.status);
+    for (const h of ['content-type', 'cache-control', 'location', 'pragma', 'expires']) {
+      const val = upstreamRes.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+    if (typeof upstreamRes.headers.getSetCookie === 'function') {
+      const cookies = upstreamRes.headers.getSetCookie();
+      if (cookies.length > 0) res.setHeader('set-cookie', cookies);
+    }
+    const buf = Buffer.from(await upstreamRes.arrayBuffer());
+    return res.send(buf);
+  } catch (err) {
+    console.error('Firebase auth proxy error:', err);
+    return res.status(502).send('Auth proxy error');
+  }
+});
+
 // Serve built Vite SPA (with dynamic WhatsApp/OG preview for ?desafio= links & instant HTML bootstrap)
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
@@ -8561,7 +8597,15 @@ if (fs.existsSync(distDir)) {
   );
 
   app.get('*', async (req, res, next) => {
-    if (req.path.startsWith('/api/')) return next();
+    if (
+      req.path.startsWith('/api/') ||
+      req.path.startsWith('/assets/') ||
+      req.path.startsWith('/images/') ||
+      req.path.startsWith('/__/') ||
+      /\.(js|mjs|css|map|png|jpg|jpeg|webp|svg|ico|gif|woff2?|json|webmanifest)$/i.test(req.path)
+    ) {
+      return res.status(404).end();
+    }
     let html = getIndexHtmlTemplate();
     const rawDesafio =
       typeof req.query.desafio === 'string'
