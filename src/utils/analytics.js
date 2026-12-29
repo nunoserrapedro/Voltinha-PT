@@ -1,6 +1,7 @@
 import { apiFetch } from '../firebase.js';
 
 const SESSION_KEY = 'voltinha_anon_session_id';
+const VISITOR_KEY = 'voltinha_visitor_id_v1';
 const IGNORE_TELEMETRY_KEY = 'voltinha_ignore_telemetry';
 let ga4LoadedId = '';
 
@@ -37,6 +38,20 @@ export function getAnonSessionId() {
     return sid;
   } catch {
     return `vs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function getVisitorId() {
+  if (typeof window === 'undefined') return 'ssr_visitor_01';
+  try {
+    let vid = window.localStorage.getItem(VISITOR_KEY);
+    if (!vid || !/^[a-zA-Z0-9_-]{8,64}$/.test(vid)) {
+      vid = `vv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(VISITOR_KEY, vid);
+    }
+    return vid;
+  } catch {
+    return getAnonSessionId();
   }
 }
 
@@ -122,6 +137,7 @@ export function detectIsNewVisitor() {
 
     const returningKeys = [
       FIRST_SEEN_KEY,
+      VISITOR_KEY,
       'voltinha_guest_id',
       'voltinha_guest_runs_v1',
       'voltinha_completed_runs_v1',
@@ -239,9 +255,10 @@ export function detectTrafficSource() {
 export function sendTelemetryPing({ event = null, mode = 'today' } = {}) {
   if (typeof window === 'undefined' || isTelemetryIgnoredLocally()) return;
   const sessionId = getAnonSessionId();
+  const isNewVisitor = detectIsNewVisitor();
+  const visitorId = getVisitorId();
   const device = detectDeviceType();
   const source = detectTrafficSource();
-  const isNewVisitor = detectIsNewVisitor();
   let tz = '';
   try {
     tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
@@ -252,6 +269,7 @@ export function sendTelemetryPing({ event = null, mode = 'today' } = {}) {
     method: 'POST',
     body: JSON.stringify({
       sessionId,
+      visitorId,
       event,
       mode,
       device,

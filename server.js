@@ -5435,6 +5435,8 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
       }
     }
 
+    const rawVid = String(req.body?.visitorId || '').trim();
+    const visitorId = /^[a-zA-Z0-9_-]{8,64}$/.test(rawVid) ? rawVid : '';
     const sessionPayload = {
       sessionId: rawSid,
       lastSeenMs: nowMs,
@@ -5445,6 +5447,9 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
       isNewVisitor,
       updatedAt: new Date(nowMs).toISOString(),
     };
+    if (visitorId) {
+      sessionPayload.visitorId = visitorId;
+    }
     if (req.user?.uid) {
       sessionPayload.uid = req.user.uid;
       const fallbackName = String(
@@ -5615,9 +5620,25 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       return 'classic';
     };
 
+    const getPersonKey = (s) =>
+      s?.uid ? `uid:${s.uid}` : s?.visitorId ? `vid:${s.visitorId}` : `sid:${s?.sessionId || ''}`;
+    const dedupeSessionsByPerson = (list) => {
+      const byPerson = new Map();
+      for (const s of list) {
+        const key = getPersonKey(s);
+        const prev = byPerson.get(key);
+        if (!prev || (s.lastSeenMs || 0) > (prev.lastSeenMs || 0)) {
+          byPerson.set(key, s);
+        }
+      }
+      return Array.from(byPerson.values());
+    };
+
     const buildWindow = (windowMs) => {
       const since = nowMs - windowMs;
-      const winSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= since);
+      const winSessions = dedupeSessionsByPerson(
+        sessions.filter((s) => (s.lastSeenMs || 0) >= since),
+      );
       const winEvents = events.filter((e) => (e.atMs || 0) >= since);
       const started = winEvents.filter((e) => e.type === 'journey_started').length;
       const completedEvents = winEvents.filter((e) => e.type === 'journey_completed');
@@ -5644,16 +5665,9 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       };
     };
 
-    const rawOnlineSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_5M);
-    const dedupedOnlineMap = new Map();
-    for (const s of rawOnlineSessions) {
-      const key = s.uid ? `uid:${s.uid}` : `sid:${s.sessionId}`;
-      const prev = dedupedOnlineMap.get(key);
-      if (!prev || (s.lastSeenMs || 0) > (prev.lastSeenMs || 0)) {
-        dedupedOnlineMap.set(key, s);
-      }
-    }
-    const onlineSessions = Array.from(dedupedOnlineMap.values());
+    const onlineSessions = dedupeSessionsByPerson(
+      sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_5M),
+    );
     const onlineByMode = {};
     for (const s of onlineSessions) {
       const m = s.lastMode || 'today';
@@ -5686,8 +5700,12 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
         };
       });
 
-    const last24Sessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_24H);
-    const last7dSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_7D);
+    const last24Sessions = dedupeSessionsByPerson(
+      sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_24H),
+    );
+    const last7dSessions = dedupeSessionsByPerson(
+      sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_7D),
+    );
     const modeBreakdown24h = {};
     const deviceBreakdown24h = { mobile: 0, desktop: 0 };
     for (const s of last24Sessions) {
@@ -5713,7 +5731,9 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
         day: '2-digit',
         month: '2-digit',
       }).format(d);
-      const vCount = sessions.filter((s) => s.lastSeenMs > bucketStart && s.lastSeenMs <= bucketEnd).length;
+      const vCount = dedupeSessionsByPerson(
+        sessions.filter((s) => s.lastSeenMs > bucketStart && s.lastSeenMs <= bucketEnd),
+      ).length;
       const bEvents = events.filter((e) => e.atMs > bucketStart && e.atMs <= bucketEnd);
       const compEvents = bEvents.filter((e) => e.type === 'journey_completed');
       const waCount = bEvents.filter((e) => e.type === 'whatsapp_share').length;
@@ -5774,12 +5794,24 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       }
     }
     const MS_80H = 80 * MS_1H;
+    const buckets3hSeen = new Map();
     for (const s of sessions) {
       if (nowMs - s.lastSeenMs > MS_80H) continue;
       const dStr = getLisbonDateStr(new Date(s.lastSeenMs));
       const slotHour = Math.floor(getLisbonHour(s.lastSeenMs) / 3) * 3;
-      const b = buckets3hMap.get(`${dStr}_${slotHour}`);
-      if (b) b.visitors += 1;
+      const slotKey = `${dStr}_${slotHour}`;
+      const b = buckets3hMap.get(slotKey);
+      if (!b) continue;
+      let seen = buckets3hSeen.get(slotKey);
+      if (!seen) {
+        seen = new Set();
+        buckets3hSeen.set(slotKey, seen);
+      }
+      const pk = getPersonKey(s);
+      if (!seen.has(pk)) {
+        seen.add(pk);
+        b.visitors += 1;
+      }
     }
     for (const e of events) {
       if (nowMs - e.atMs > MS_80H) continue;
@@ -5816,10 +5848,21 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       dailyMap.set(dStr, bucket);
       daily14d.push(bucket);
     }
+    const dailySeen = new Map();
     for (const s of sessions) {
       const dStr = getLisbonDateForMs(s.lastSeenMs || 0);
       const b = dailyMap.get(dStr);
-      if (b) b.visitors += 1;
+      if (!b) continue;
+      let seen = dailySeen.get(dStr);
+      if (!seen) {
+        seen = new Set();
+        dailySeen.set(dStr, seen);
+      }
+      const pk = getPersonKey(s);
+      if (!seen.has(pk)) {
+        seen.add(pk);
+        b.visitors += 1;
+      }
     }
     for (const e of events) {
       const dStr = getLisbonDateForMs(e.atMs || 0);
@@ -5842,7 +5885,9 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       const startMs = endMs - MS_7D;
       const startLabel = getLisbonDateForMs(startMs + MS_24H).slice(5).replace('-', '/');
       const endLabel = getLisbonDateForMs(endMs).slice(5).replace('-', '/');
-      const wSessions = sessions.filter((s) => s.lastSeenMs > startMs && s.lastSeenMs <= endMs);
+      const wSessions = dedupeSessionsByPerson(
+        sessions.filter((s) => s.lastSeenMs > startMs && s.lastSeenMs <= endMs),
+      );
       const wEvents = events.filter((e) => e.atMs > startMs && e.atMs <= endMs);
       const wComp = wEvents.filter((e) => e.type === 'journey_completed');
       weekly4w.push({
@@ -6006,16 +6051,20 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
 
     const aggregateTrafficSources = (windowMs, { newOnly = false } = {}) => {
       const since = nowMs - windowMs;
-      const winSessions = sessions.filter(
+      const rawWinSessions = sessions.filter(
         (s) => (s.lastSeenMs || 0) >= since && (!newOnly || s.isNewVisitor === true),
       );
-      const allowedNewIds = newOnly ? new Set(winSessions.map((s) => s.sessionId).filter(Boolean)) : null;
+      const winSessions = dedupeSessionsByPerson(rawWinSessions);
+      const allowedNewIds = newOnly ? new Set(rawWinSessions.map((s) => s.sessionId).filter(Boolean)) : null;
       const winEvents = events.filter(
         (e) =>
           (e.atMs || 0) >= since &&
           (!newOnly || e.isNewVisitor === true || (allowedNewIds && allowedNewIds.has(e.sessionId))),
       );
       const sessionSourceById = new Map();
+      for (const s of rawWinSessions) {
+        if (s.sessionId) sessionSourceById.set(s.sessionId, s.source || 'legacy');
+      }
       const map = new Map();
       const ensure = (src) => {
         const key = src || 'direct';
@@ -6026,7 +6075,6 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       };
       for (const s of winSessions) {
         const src = s.source || 'legacy';
-        if (s.sessionId) sessionSourceById.set(s.sessionId, src);
         const cur = ensure(src);
         cur.visitors += 1;
         if (s.isSignedIn) cur.signedIn += 1;
