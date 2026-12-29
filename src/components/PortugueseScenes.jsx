@@ -204,7 +204,7 @@ export function DouroRankingScene() {
 }
 
 export function EsplanadaLigasScene() {
-  return <PngBannerSlot src="/images/banners/ligas.jpg" alt="Praça portuguesa com bandeirinhas e amigos na esplanada" className="pt-png-banner-slim pt-png-banner-ligas" />;
+  return <PngBannerSlot src="/images/banners/ligas.jpg?v=2" alt="Praça portuguesa com bandeirinhas e amigos na esplanada" className="pt-png-banner-slim pt-png-banner-ligas" />;
 }
 
 export function LighthouseArchiveScene() {
