@@ -9508,7 +9508,7 @@ button:focus:not(:focus-visible) {
 }
 
 .pt-png-banner-ligas .pt-png-banner-img {
-  object-position: center 68%;
+  object-position: center 71%;
 }
 
 /* Prevent 5+ subtabs (Curadoria) from clipping horizontally on desktop too */
@@ -10350,10 +10350,6 @@ button:focus:not(:focus-visible) {
 
   .pt-png-banner-slot.pt-png-banner-play {
     height: 192px !important;
-  }
-
-  .pt-png-banner-slot.pt-png-banner-ligas {
-    height: 224px !important;
   }
 }
 
