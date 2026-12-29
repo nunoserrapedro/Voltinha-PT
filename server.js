@@ -5644,7 +5644,16 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       };
     };
 
-    const onlineSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_5M);
+    const rawOnlineSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_5M);
+    const dedupedOnlineMap = new Map();
+    for (const s of rawOnlineSessions) {
+      const key = s.uid ? `uid:${s.uid}` : `sid:${s.sessionId}`;
+      const prev = dedupedOnlineMap.get(key);
+      if (!prev || (s.lastSeenMs || 0) > (prev.lastSeenMs || 0)) {
+        dedupedOnlineMap.set(key, s);
+      }
+    }
+    const onlineSessions = Array.from(dedupedOnlineMap.values());
     const onlineByMode = {};
     for (const s of onlineSessions) {
       const m = s.lastMode || 'today';
