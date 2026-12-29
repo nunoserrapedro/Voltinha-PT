@@ -203,6 +203,10 @@ export function DouroRankingScene() {
   return <PngBannerSlot src="/images/banners/ranking.jpg" alt="Socalcos do Vale do Douro com barco Rabelo" className="pt-png-banner-slim" />;
 }
 
+export function EsplanadaLigasScene() {
+  return <PngBannerSlot src="/images/banners/ligas.jpg" alt="Praça portuguesa com bandeirinhas e amigos na esplanada" className="pt-png-banner-slim pt-png-banner-ligas" />;
+}
+
 export function LighthouseArchiveScene() {
   return <PngBannerSlot src="/images/banners/arquivo.jpg" alt="Costa portuguesa com duas casinhas às riscas" className="pt-png-banner-slim" />;
 }

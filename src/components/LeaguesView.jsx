@@ -25,7 +25,7 @@ import {
 } from '../utils/guestStorage.js';
 import { GARAGE_AVATARS, TROPHY_BADGES, getAvatarById } from '../data/garage.js';
 import { GarageVehicleSvg, TrophyBadgeIcon, PixelLockIcon, PixelMedalIcon } from './VoltinhaArt.jsx';
-import { DouroRankingScene } from './PortugueseScenes.jsx';
+import { DouroRankingScene, EsplanadaLigasScene } from './PortugueseScenes.jsx';
 
 const SUBTAB_KEY = 'voltinha_leagues_subtab_v1';
 
@@ -561,13 +561,11 @@ export default function LeaguesView({
         )}
       </div>
 
-      <DouroRankingScene
-        subtitle={
-          isAmigosOnly
-            ? 'Ligas Privadas com Amigos & Família'
-            : 'Ranking Nacional · Vale do Douro'
-        }
-      />
+      {isAmigosOnly ? (
+        <EsplanadaLigasScene />
+      ) : (
+        <DouroRankingScene subtitle="Ranking Nacional · Vale do Douro" />
+      )}
 
       {!isRankingOnly && (
         <div className="subtabs">
