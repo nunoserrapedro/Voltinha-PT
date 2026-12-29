@@ -7725,6 +7725,8 @@ function serializeBombRoom(room) {
     lastEvent: room.lastEvent || null,
     winnerId: room.winnerId || null,
     winnerName: room.winnerName || null,
+    totalGames: room.totalGames || 0,
+    matchHistory: Array.isArray(room.matchHistory) ? room.matchHistory.slice(-10) : [],
     players: uniquePlayers.map((p) => ({
       id: p.id,
       name: p.name,
@@ -7734,6 +7736,7 @@ function serializeBombRoom(room) {
       totalPasses: p.totalPasses || 0,
       rareSaves: p.rareSaves || 0,
       wins: p.wins || 0,
+      gamesPlayed: p.gamesPlayed || 0,
     })),
   };
 }
@@ -7780,13 +7783,29 @@ function computeBombTimeoutState(room, now) {
   let nextTurnEndsAtMs = null;
   const usedAnswers = [];
 
+  let totalGames = room.totalGames || 0;
+  let matchHistory = Array.isArray(room.matchHistory) ? [...room.matchHistory] : [];
+
   if (alive.length <= 1) {
     status = 'finished';
+    totalGames += 1;
+    for (const p of players) {
+      p.gamesPlayed = (p.gamesPlayed || 0) + 1;
+    }
     if (alive.length === 1) {
       alive[0].wins = (alive[0].wins || 0) + 1;
       winnerId = alive[0].id;
       winnerName = alive[0].name;
     }
+    matchHistory = [
+      ...matchHistory,
+      {
+        round: room.roundNumber || totalGames,
+        winnerName: winnerName || '',
+        winnerAvatar: alive[0]?.avatar || '',
+        at: new Date(now).toISOString(),
+      },
+    ].slice(-12);
   } else {
     nextDeckIndex = ((room.deckIndex || 0) + 1) % Math.max(1, (room.deck || []).length);
     nextActiveId = pickNextAlivePlayerId(players, room.activePlayerId);
@@ -7815,6 +7834,8 @@ function computeBombTimeoutState(room, now) {
     status,
     winnerId,
     winnerName,
+    totalGames,
+    matchHistory,
     activePlayerId: nextActiveId,
     deckIndex: nextDeckIndex,
     usedPrompts: nextUsedPrompts,
@@ -7844,6 +7865,8 @@ async function advanceBombTimeoutIfNeeded(roomRef, room) {
       status: updated.status,
       winnerId: updated.winnerId,
       winnerName: updated.winnerName,
+      totalGames: updated.totalGames,
+      matchHistory: updated.matchHistory,
       activePlayerId: updated.activePlayerId,
       deckIndex: updated.deckIndex,
       usedPrompts: updated.usedPrompts,
@@ -7909,6 +7932,8 @@ app.post('/api/bomb/create', async (req, res) => {
       lastEvent: null,
       winnerId: null,
       winnerName: null,
+      totalGames: 0,
+      matchHistory: [],
       players: [
         {
           id: hostPlayerId,
@@ -7919,9 +7944,10 @@ app.post('/api/bomb/create', async (req, res) => {
           totalPasses: 0,
           rareSaves: 0,
           wins: 0,
+          gamesPlayed: 0,
         },
       ],
-      expiresAtMs: now + BOMB_TTL_MS,
+      expiresAtMs: now + 30 * 24 * 60 * 60 * 1000,
       createdAt: new Date(now).toISOString(),
       updatedAt: new Date(now).toISOString(),
     };
@@ -7956,6 +7982,9 @@ app.post('/api/bomb/:code/join', async (req, res) => {
         return { status: 410, error: 'Esta sala Bomba já expirou. Cria uma nova!' };
       }
 
+      const now = Date.now();
+      const BOMB_TABLE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+      const renewedExpiresAtMs = now + BOMB_TABLE_TTL_MS;
       const currentPlayers = dedupBombPlayers(room.players || []);
       // Reconnect if the same device (clientId) or same normalized nickname is already in this room
       const existingIdx = currentPlayers.findIndex(
@@ -7965,19 +7994,20 @@ app.post('/api/bomb/:code/join', async (req, res) => {
       );
       if (existingIdx >= 0) {
         const existing = currentPlayers[existingIdx];
-        // In lobby, sync submitted name & avatar so setup name never drifts from result name
-        if (room.status === 'lobby' && (existing.name !== nickname || existing.avatar !== avatar || (!existing.clientId && clientId))) {
+        // In lobby or between matches, sync submitted name & avatar and renew table TTL
+        if ((room.status === 'lobby' || room.status === 'finished') && (existing.name !== nickname || existing.avatar !== avatar || (!existing.clientId && clientId))) {
           const updatedPlayers = currentPlayers.map((p, i) =>
             i === existingIdx ? { ...p, name: nickname, avatar, clientId: clientId || p.clientId || null } : p
           );
-          tx.update(ref, { players: updatedPlayers, updatedAt: new Date().toISOString() });
-          return { status: 200, playerId: existing.id, reconnected: true, room: { ...room, players: updatedPlayers } };
+          tx.update(ref, { players: updatedPlayers, expiresAtMs: renewedExpiresAtMs, updatedAt: new Date(now).toISOString() });
+          return { status: 200, playerId: existing.id, reconnected: true, room: { ...room, players: updatedPlayers, expiresAtMs: renewedExpiresAtMs } };
         }
-        return { status: 200, playerId: existing.id, reconnected: true, room: { ...room, players: currentPlayers } };
+        tx.update(ref, { expiresAtMs: renewedExpiresAtMs, updatedAt: new Date(now).toISOString() });
+        return { status: 200, playerId: existing.id, reconnected: true, room: { ...room, players: currentPlayers, expiresAtMs: renewedExpiresAtMs } };
       }
 
-      if (room.status !== 'lobby') {
-        return { status: 409, error: 'A Bomba já está em jogo! Espera pela próxima ronda.' };
+      if (room.status === 'playing') {
+        return { status: 409, error: 'A Bomba já está em jogo! Espera pelo fim da partida atual.' };
       }
       if (currentPlayers.length >= 10) {
         return { status: 400, error: 'A sala já atingiu o limite de 10 jogadores.' };
@@ -7995,10 +8025,11 @@ app.post('/api/bomb/:code/join', async (req, res) => {
           totalPasses: 0,
           rareSaves: 0,
           wins: 0,
+          gamesPlayed: 0,
         },
       ];
-      tx.update(ref, { players, updatedAt: new Date().toISOString() });
-      return { status: 200, playerId, reconnected: false, room: { ...room, players } };
+      tx.update(ref, { players, expiresAtMs: renewedExpiresAtMs, updatedAt: new Date(now).toISOString() });
+      return { status: 200, playerId, reconnected: false, room: { ...room, players, expiresAtMs: renewedExpiresAtMs } };
     });
 
     if (txResult.status !== 200) {
@@ -8023,8 +8054,12 @@ app.post('/api/bomb/:code/start', async (req, res) => {
     const snap = await ref.get();
     if (!snap.exists) return res.status(404).json({ error: 'Sala Bomba não encontrada.' });
     const room = snap.data();
-    if (room.hostPlayerId !== playerId) {
-      return res.status(403).json({ error: 'Só quem criou a sala pode lançar a Bomba.' });
+    const isMember = (room.players || []).some((p) => p.id === playerId);
+    if (room.status === 'lobby' && room.hostPlayerId !== playerId) {
+      return res.status(403).json({ error: 'Só quem criou a sala pode lançar a primeira Bomba.' });
+    }
+    if (room.status !== 'lobby' && !isMember) {
+      return res.status(403).json({ error: 'Apenas jogadores desta mesa podem lançar uma nova partida.' });
     }
     const deduped = deduplicateBombPlayers(room.players || []);
     if (deduped.length < 2) {
@@ -8032,6 +8067,7 @@ app.post('/api/bomb/:code/start', async (req, res) => {
     }
 
     const now = Date.now();
+    const renewedExpiresAtMs = now + 30 * 24 * 60 * 60 * 1000;
     const players = deduped.map((p) => ({
       ...p,
       lives: room.startingLives || 3,
@@ -8073,6 +8109,7 @@ app.post('/api/bomb/:code/start', async (req, res) => {
       activePlayerId: firstPlayer.id,
       currentTurnSec: baseSec,
       turnEndsAtMs: now + baseSec * 1000,
+      expiresAtMs: renewedExpiresAtMs,
       usedAnswers: [],
       recentPasses: [],
       winnerId: null,
@@ -8097,6 +8134,7 @@ app.post('/api/bomb/:code/start', async (req, res) => {
       activePlayerId: updated.activePlayerId,
       currentTurnSec: updated.currentTurnSec,
       turnEndsAtMs: updated.turnEndsAtMs,
+      expiresAtMs: updated.expiresAtMs,
       usedAnswers: [],
       recentPasses: [],
       winnerId: null,
@@ -8222,6 +8260,8 @@ app.post('/api/bomb/:code/answer', async (req, res) => {
           status: timedOut.status,
           winnerId: timedOut.winnerId,
           winnerName: timedOut.winnerName,
+          totalGames: timedOut.totalGames,
+          matchHistory: timedOut.matchHistory,
           activePlayerId: timedOut.activePlayerId,
           deckIndex: timedOut.deckIndex,
           currentTurnSec: timedOut.currentTurnSec,

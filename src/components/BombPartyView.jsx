@@ -286,6 +286,7 @@ function saveBombSession(data) {
 }
 
 const BOMB_CLIENT_KEY = 'voltinha_bomb_client_id_v1';
+const BOMB_TABLES_KEY = 'voltinha_bomb_tables_v1';
 
 function getBombClientId() {
   try {
@@ -300,9 +301,55 @@ function getBombClientId() {
   }
 }
 
+function loadSavedBombTables() {
+  try {
+    const raw = localStorage.getItem(BOMB_TABLES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((t) => t && typeof t.code === 'string' && t.code.length >= 4).slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+function upsertSavedBombTable(room) {
+  if (!room?.code) return loadSavedBombTables();
+  try {
+    const prev = loadSavedBombTables().filter((t) => t.code !== room.code);
+    const entry = {
+      code: room.code,
+      division: room.division || 'sub15',
+      totalGames: room.totalGames || 0,
+      players: (room.players || []).map((p) => ({
+        name: p.name,
+        wins: p.wins || 0,
+        gamesPlayed: p.gamesPlayed || 0,
+      })),
+      updatedAt: Date.now(),
+    };
+    const next = [entry, ...prev].slice(0, 5);
+    localStorage.setItem(BOMB_TABLES_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return loadSavedBombTables();
+  }
+}
+
+function removeSavedBombTable(code) {
+  try {
+    const next = loadSavedBombTables().filter((t) => t.code !== code);
+    localStorage.setItem(BOMB_TABLES_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return [];
+  }
+}
+
 export default function BombPartyView({ initialCode = '', profile }) {
   const normInitial = String(initialCode || '').trim().toUpperCase();
   const saved = loadSavedBombSession();
+  const [savedTables, setSavedTables] = useState(() => loadSavedBombTables());
   const canResumeSaved = Boolean(saved?.code && saved?.playerId && (!normInitial || saved.code === normInitial));
   const [roomCode, setRoomCode] = useState(canResumeSaved ? saved.code : '');
   const [playerId, setPlayerId] = useState(canResumeSaved ? saved.playerId : '');
@@ -514,6 +561,47 @@ export default function BombPartyView({ initialCode = '', profile }) {
     }
   }
 
+  useEffect(() => {
+    if (room?.code) {
+      setSavedTables(upsertSavedBombTable(room));
+    }
+  }, [room]);
+
+  async function handleQuickRejoin(targetCode) {
+    const code = String(targetCode || '').trim().toUpperCase();
+    const clean =
+      nickname.replace(/\s+/g, ' ').trim().slice(0, 12) ||
+      String(profile?.nickname || '').replace(/\s+/g, ' ').trim().slice(0, 12);
+    if (clean.length < 2) {
+      setJoinCode(code);
+      setEntryTab('join');
+      setError('Escreve a tua alcunha (mínimo 2 letras) para voltar à mesa.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      saveGuestNickname(clean);
+      saveAvatar(avatar);
+      const res = await apiFetch(`/api/bomb/${encodeURIComponent(code)}/join`, {
+        method: 'POST',
+        body: JSON.stringify({ nickname: clean, avatar, clientId: getBombClientId() }),
+      });
+      setPlayerId(res.playerId);
+      setRoomCode(res.room.code);
+      setRoom(res.room);
+      saveBombSession({ code: res.room.code, playerId: res.playerId, nickname: clean });
+      trackEvent('bomb_room_joined', { mode: res.room.division });
+    } catch (err) {
+      if (String(err?.message || '').includes('não encontrada') || String(err?.message || '').includes('expirou')) {
+        setSavedTables(removeSavedBombTable(code));
+      }
+      setError(err.message || 'Não foi possível voltar à mesa.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleJoin(e) {
     e.preventDefault();
     const clean = nickname.replace(/\s+/g, ' ').trim().slice(0, 12);
@@ -637,6 +725,88 @@ export default function BombPartyView({ initialCode = '', profile }) {
         {showRules && <BombRulesBox compact />}
 
         <BombRooftopScene subtitle="2–10 amigos · 3 vidas · 20s" />
+
+        {savedTables.length > 0 && (
+          <section className="card stack-sm" style={{ padding: '0.85rem 1rem' }}>
+            <div className="row-between" style={{ gap: '0.5rem' }}>
+              <strong style={{ fontSize: '0.9rem', color: 'var(--ink)' }}>
+                As tuas Mesas da Bomba
+              </strong>
+              <span style={{ fontSize: '0.74rem', color: 'var(--ink-soft)' }}>
+                Placar guardado
+              </span>
+            </div>
+            <div className="stack-xs">
+              {savedTables.map((t) => {
+                const topScores = [...(t.players || [])]
+                  .sort((a, b) => (b.wins || 0) - (a.wins || 0))
+                  .slice(0, 4)
+                  .map((p) => `${p.name} ${p.wins || 0}`)
+                  .join(' · ');
+                return (
+                  <div
+                    key={t.code}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      padding: '0.5rem 0.65rem',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.86rem', letterSpacing: '0.06em', fontVariantNumeric: 'tabular-nums' }}>
+                          {t.code}
+                        </strong>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--ink-soft)' }}>
+                          {t.division === 'sub15' ? 'Júnior' : 'Clássico'}
+                          {t.totalGames > 0 ? ` · ${t.totalGames} ${t.totalGames === 1 ? 'jogo' : 'jogos'}` : ''}
+                        </span>
+                      </div>
+                      {topScores && (
+                        <div
+                          style={{
+                            fontSize: '0.76rem',
+                            color: 'var(--ink-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {topScores}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ padding: '0.3rem 0.65rem', fontSize: '0.78rem' }}
+                        onClick={() => handleQuickRejoin(t.code)}
+                        disabled={busy}
+                      >
+                        Voltar →
+                      </button>
+                      <button
+                        type="button"
+                        className="duel-dismiss-btn"
+                        aria-label={`Remover mesa ${t.code}`}
+                        title="Remover da lista"
+                        onClick={() => setSavedTables(removeSavedBombTable(t.code))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {error && (
           <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--danger)', padding: '0 0.25rem' }}>
@@ -948,6 +1118,10 @@ export default function BombPartyView({ initialCode = '', profile }) {
           )}
 
           <div className="bomb-standings-flat" style={{ textAlign: 'left' }}>
+            <div className="row-between" style={{ padding: '0 0.25rem 0.45rem', fontSize: '0.76rem', color: 'var(--ink-soft)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              <span>Placar acumulado · Mesa {room.code}</span>
+              <span>{room.totalGames || room.roundNumber || 1} {(room.totalGames || room.roundNumber || 1) === 1 ? 'jogo' : 'jogos'}</span>
+            </div>
             {sorted.map((p, idx) => (
               <div
                 key={p.id}
@@ -963,7 +1137,10 @@ export default function BombPartyView({ initialCode = '', profile }) {
                   </span>
                 </strong>
                 <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', fontWeight: 600, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.28rem' }}>
-                  <span>{p.totalPasses} {p.totalPasses === 1 ? 'passe' : 'passes'}</span>
+                  <span>
+                    <strong style={{ color: 'var(--ink)' }}>{p.wins}V</strong>/{p.gamesPlayed || room.totalGames || 1}J
+                  </span>
+                  <span>· {p.totalPasses} {p.totalPasses === 1 ? 'passe' : 'passes'}</span>
                   {p.rareSaves > 0 && (
                     <>
                       <span>·</span>
@@ -971,21 +1148,47 @@ export default function BombPartyView({ initialCode = '', profile }) {
                       <span>{p.rareSaves}</span>
                     </>
                   )}
-                  <span>· {p.wins} {p.wins === 1 ? 'vitória' : 'vitórias'}</span>
                 </span>
               </div>
             ))}
           </div>
 
+          {Array.isArray(room.matchHistory) && room.matchHistory.length > 1 && (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'center',
+                gap: '0.35rem',
+                fontSize: '0.74rem',
+                color: 'var(--ink-muted)',
+              }}
+            >
+              {room.matchHistory.slice(-6).map((m, i) => (
+                <span
+                  key={`${m.round}-${i}`}
+                  style={{
+                    padding: '0.18rem 0.5rem',
+                    borderRadius: '999px',
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  #{m.round} <strong>{m.winnerName || '—'}</strong>
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="stack-sm">
-            {room.hostPlayerId === playerId ? (
+            {(room.players || []).some((p) => p.id === playerId) ? (
               <button type="button" className="btn btn-terracotta btn-lg" onClick={handleStart} disabled={busy}>
                 <RotateCcw size={16} />
-                {busy ? 'A lançar…' : 'Nova Partida'}
+                {busy ? 'A lançar…' : 'Nova Partida nesta Mesa'}
               </button>
             ) : (
               <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', fontWeight: 600 }}>
-                À espera que {(room.players || []).find((p) => p.id === room.hostPlayerId)?.name || 'o anfitrião'} lance uma nova partida…
+                À espera da próxima partida…
               </div>
             )}
             <div className="row" style={{ justifyContent: 'center', gap: '1rem', flexWrap: 'wrap' }}>

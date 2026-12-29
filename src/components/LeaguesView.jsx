@@ -77,11 +77,13 @@ export default function LeaguesView({
   onGarageUpdate,
   gameMode = 'classic',
   initialInviteCode = '',
+  forcedSubtab = null,
   onRequireSignIn,
   onProfileRefresh,
   onPlaySpecialJourney,
 }) {
   const [subtab, setSubtab] = useState(() => {
+    if (forcedSubtab === 'mine' || forcedSubtab === 'players') return forcedSubtab;
     if (initialInviteCode) return 'mine';
     try {
       const saved = window.sessionStorage.getItem(SUBTAB_KEY);
@@ -94,6 +96,12 @@ export default function LeaguesView({
   const [myLeagues, setMyLeagues] = useState([]);
   const [globalData, setGlobalData] = useState({ players: [], sub15Players: [], leagueOfLeagues: [] });
   const [rankingDivision, setRankingDivision] = useState(gameMode === 'sub15' ? 'sub15' : 'classic');
+
+  useEffect(() => {
+    if (forcedSubtab === 'mine' || forcedSubtab === 'players') {
+      setSubtab(forcedSubtab);
+    }
+  }, [forcedSubtab]);
 
   useEffect(() => {
     setRankingDivision(gameMode === 'sub15' ? 'sub15' : 'classic');

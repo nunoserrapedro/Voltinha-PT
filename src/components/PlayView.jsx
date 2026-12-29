@@ -164,6 +164,7 @@ export default function PlayView({
   onOpenFamilyParty,
   onOpenBomb,
   onOpenRanking,
+  onOpenArchive,
   onOpenGarage,
   onOpenMenu,
   onRequireSignIn,
@@ -912,6 +913,19 @@ export default function PlayView({
             )}
           </div>
         </details>
+
+        {!isArchive && onOpenArchive && (
+          <div style={{ textAlign: 'center', paddingTop: '0.2rem' }}>
+            <button
+              type="button"
+              className="krillion-link-btn"
+              style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}
+              onClick={onOpenArchive}
+            >
+              Ver Arquivo de Voltinhas anteriores →
+            </button>
+          </div>
+        )}
 
       </div>
     );
