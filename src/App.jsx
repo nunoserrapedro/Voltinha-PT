@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { ExternalLink, Moon, Sun, Users, X } from 'lucide-react';
+import { ExternalLink, Moon, Sun, X } from 'lucide-react';
 import {
   OperationType,
   apiFetch,
@@ -671,7 +671,14 @@ export default function App() {
                     className={`nav-btn ${tab === 'my_leagues' ? 'active' : ''}`}
                     onClick={() => navigateTab('my_leagues')}
                   >
-                    <Users size={18} strokeWidth={2.2} aria-hidden="true" />
+                    <img
+                      src={navSrc('amigos', tab === 'my_leagues')}
+                      alt=""
+                      width={22}
+                      height={22}
+                      className="pt-pixel-sprite nav-desktop-sprite"
+                      aria-hidden="true"
+                    />
                     Ligas
                   </button>
                   <button
@@ -1034,10 +1041,12 @@ export default function App() {
                 className={`mobile-nav-btn ${tab === 'my_leagues' ? 'active' : ''}`}
                 onClick={() => navigateTab('my_leagues')}
               >
-                <Users
-                  size={24}
-                  strokeWidth={2.2}
-                  style={{ width: 32, height: 32, padding: 4 }}
+                <img
+                  src={navSrc('amigos', tab === 'my_leagues')}
+                  alt=""
+                  width={32}
+                  height={32}
+                  className="pt-pixel-sprite pt-nav-sprite"
                   aria-hidden="true"
                 />
                 Ligas
