@@ -360,6 +360,78 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                   ))}
                 </div>
               )}
+              {Array.isArray(data.onlineNow.users) && data.onlineNow.users.length > 0 && (
+                <div
+                  style={{
+                    marginTop: '0.6rem',
+                    paddingTop: '0.55rem',
+                    borderTop: '1px dashed var(--border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.32rem',
+                    maxHeight: '210px',
+                    overflowY: 'auto',
+                  }}
+                >
+                  {data.onlineNow.users.map((u) => {
+                    const agoLabel =
+                      u.agoSec < 45 ? 'agora' : `há ${Math.max(1, Math.round(u.agoSec / 60))}m`;
+                    const srcShort =
+                      u.source && u.source !== 'direct'
+                        ? (SOURCE_LABELS[u.source] || u.source).split(' (')[0]
+                        : '';
+                    return (
+                      <div
+                        key={u.sessionId}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.45rem',
+                          flexWrap: 'wrap',
+                          fontSize: '0.78rem',
+                          lineHeight: 1.3,
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
+                          <span
+                            style={{
+                              width: '7px',
+                              height: '7px',
+                              borderRadius: '50%',
+                              background: u.isSignedIn ? '#16a34a' : '#94a3b8',
+                              flexShrink: 0,
+                            }}
+                          />
+                          <strong style={{ color: 'var(--ink)' }}>{u.name}</strong>
+                          {u.isNewVisitor && (
+                            <span
+                              style={{
+                                fontSize: '0.64rem',
+                                fontWeight: 700,
+                                padding: '0.06rem 0.34rem',
+                                borderRadius: '999px',
+                                background: 'rgba(28, 92, 169, 0.12)',
+                                color: 'var(--azulejo)',
+                              }}
+                            >
+                              Novo
+                            </span>
+                          )}
+                        </span>
+                        <span style={{ color: 'var(--ink-muted)', fontSize: '0.73rem' }}>
+                          {MODE_LABELS[u.mode] || u.mode}
+                          {u.location ? ` · ${u.location}` : ''}
+                          {srcShort ? ` · ${srcShort}` : ''}
+                          {u.device === 'mobile' ? ' · 📱' : ' · 💻'}
+                          {' · '}
+                          {agoLabel}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* 4 Industry-Standard KPI Cards: Active (1h), DAU (24h), WAU (7d), MAU (28d) */}

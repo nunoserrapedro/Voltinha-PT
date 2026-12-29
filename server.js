@@ -5445,6 +5445,15 @@ app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
       isNewVisitor,
       updatedAt: new Date(nowMs).toISOString(),
     };
+    if (req.user?.uid) {
+      sessionPayload.uid = req.user.uid;
+      const fallbackName = String(
+        req.user.name || (req.user.email ? req.user.email.split('@')[0] : '') || '',
+      )
+        .trim()
+        .slice(0, 60);
+      if (fallbackName) sessionPayload.displayName = fallbackName;
+    }
     if (geo) {
       sessionPayload.geo = geo;
     }
@@ -5641,6 +5650,32 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       const m = s.lastMode || 'today';
       onlineByMode[m] = (onlineByMode[m] || 0) + 1;
     }
+    const onlineUsers = [...onlineSessions]
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.isSignedIn)) - Number(Boolean(a.isSignedIn)) ||
+          (b.lastSeenMs || 0) - (a.lastSeenMs || 0),
+      )
+      .slice(0, 30)
+      .map((s) => {
+        const name = s.uid
+          ? nickByUid.get(s.uid) || s.displayName || 'Conta Google'
+          : s.displayName || (s.isSignedIn ? 'Conta Google' : 'Convidado');
+        const city = s.geo?.city || '';
+        const country = s.geo?.countryCode || s.geo?.country || '';
+        const location = city && country ? `${city}, ${country}` : city || country || '';
+        return {
+          sessionId: s.sessionId,
+          name,
+          isSignedIn: Boolean(s.isSignedIn),
+          isNewVisitor: Boolean(s.isNewVisitor),
+          mode: s.lastMode || 'today',
+          device: s.device === 'mobile' ? 'mobile' : 'desktop',
+          source: s.source || 'direct',
+          location,
+          agoSec: Math.max(0, Math.round((nowMs - (s.lastSeenMs || nowMs)) / 1000)),
+        };
+      });
 
     const last24Sessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_24H);
     const last7dSessions = sessions.filter((s) => (s.lastSeenMs || 0) >= nowMs - MS_7D);
@@ -6172,6 +6207,7 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
         visitors: onlineSessions.length,
         signedIn: onlineSessions.filter((s) => s.isSignedIn).length,
         byMode: onlineByMode,
+        users: onlineUsers,
       },
       windows: {
         h1: buildWindow(MS_1H),
