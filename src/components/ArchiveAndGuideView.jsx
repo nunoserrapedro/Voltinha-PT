@@ -719,26 +719,26 @@ export function MoreView({
               onClick={() => setCuratorSubtab('traffic')}
             >
               <BarChart3 size={14} style={{ verticalAlign: '-2px', marginRight: '0.3rem' }} />
-              Tráfego & Jogadores
+              Tráfego
             </button>
             <button
               className={`subtab ${curatorSubtab === 'scheduler' ? 'active' : ''}`}
               onClick={() => setCuratorSubtab('scheduler')}
             >
               <Calendar size={14} style={{ verticalAlign: '-2px', marginRight: '0.3rem' }} />
-              Agendador & Cooldown
+              Agendador
             </button>
             <button
               className={`subtab ${curatorSubtab === 'reviews' ? 'active' : ''}`}
               onClick={() => setCuratorSubtab('reviews')}
             >
-              Pedidos & Sugestões ({curatorData.appeals.filter((a) => a.status === 'pending').length + curatorData.suggestions.filter((s) => s.status === 'pending').length})
+              Pedidos ({curatorData.appeals.filter((a) => a.status === 'pending').length + curatorData.suggestions.filter((s) => s.status === 'pending').length})
             </button>
             <button
               className={`subtab ${curatorSubtab === 'missed' ? 'active' : ''}`}
               onClick={() => setCuratorSubtab('missed')}
             >
-              Radar de Falhas ({missedList.length})
+              Radar ({missedList.length})
             </button>
             <button
               className={`subtab ${curatorSubtab === 'monetization' ? 'active' : ''}`}
