@@ -914,7 +914,7 @@ export default function PlayView({
           </div>
         </details>
 
-        {!isArchive && onOpenArchive && (
+        {!isArchivePlay && onOpenArchive && (
           <div style={{ textAlign: 'center', paddingTop: '0.2rem' }}>
             <button
               type="button"

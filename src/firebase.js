@@ -2,7 +2,15 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const app = initializeApp(firebaseConfig);
+const resolvedFirebaseConfig = {
+  ...firebaseConfig,
+  authDomain:
+    typeof window !== 'undefined' && window.location.hostname === 'voltinha.pt'
+      ? 'voltinha.pt'
+      : firebaseConfig.authDomain,
+};
+
+export const app = initializeApp(resolvedFirebaseConfig);
 export const auth = getAuth(app);
 
 let firestorePromise = null;
