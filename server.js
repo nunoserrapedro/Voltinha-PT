@@ -17,7 +17,13 @@ import { DISTRICT_BY_ID, MACRO_REGIONS, isValidDistrictId } from './src/data/dis
 import { GARAGE_AVATAR_MAP, computeUnlockedAvatars } from './src/data/garage.js';
 import { BOMB_TEEN_QUESTIONS } from './src/data/bombTeenDeck.js';
 import { levenshtein, matchAnswer, normalizePt, singularizePhrasePt } from './src/engine/matcher.js';
-import { judgeAnswerWithAI, judgeBombAnswerFast, judgeDailyAnswerLive } from './src/engine/aiJudge.js';
+import {
+  generateCalibratedAnswersForSuggestion,
+  judgeAnswerWithAI,
+  judgeBombAnswerFast,
+  judgeDailyAnswerLive,
+  parseExampleAnswersFallback,
+} from './src/engine/aiJudge.js';
 import { generatePixelCartoonAvatar } from './src/engine/aiAvatar.js';
 import {
   DEFAULT_COOLDOWN_DAYS,
@@ -4696,16 +4702,98 @@ app.post('/api/curator/appeals/:appealId/review', requireAuth, requireAdmin, asy
   }
 });
 
+async function calibrateSuggestionDoc(ref, existing, { force = false } = {}) {
+  if (!force && Array.isArray(existing.calibratedAnswers) && existing.calibratedAnswers.length >= 5) {
+    return {
+      calibratedPrompt: existing.calibratedPrompt || existing.prompt,
+      calibratedRuleNote: existing.calibratedRuleNote || existing.ruleNote || '',
+      calibratedAnswers: existing.calibratedAnswers,
+      calibratedBy: existing.calibratedBy || 'curated',
+      calibratedAt: existing.calibratedAt || new Date().toISOString(),
+      calibrationWarning: '',
+    };
+  }
+
+  const aiRes = await generateCalibratedAnswersForSuggestion({
+    prompt: existing.prompt,
+    category: existing.category || 'Vida Portuguesa',
+    ruleNote: existing.ruleNote || '',
+    exampleAnswers: existing.exampleAnswers || '',
+  });
+
+  const answers =
+    Array.isArray(aiRes?.answers) && aiRes.answers.length > 0
+      ? aiRes.answers
+      : parseExampleAnswersFallback(existing.exampleAnswers || '');
+  const nowIso = new Date().toISOString();
+  const patch = {
+    calibratedPrompt: aiRes?.calibratedPrompt || existing.prompt || '',
+    calibratedRuleNote: aiRes?.calibratedRuleNote || existing.ruleNote || '',
+    calibratedAnswers: answers,
+    calibratedBy: aiRes?.ok ? 'vertex_ai' : 'fallback',
+    calibratedAt: nowIso,
+  };
+  await ref.update(patch);
+  return {
+    ...patch,
+    calibrationWarning: aiRes?.ok ? '' : aiRes?.reason || 'Fallback local usado.',
+  };
+}
+
 app.post('/api/curator/suggestions/:suggestionId/status', requireAuth, requireAdmin, async (req, res) => {
   try {
     const status = ['pending', 'approved', 'scheduled', 'rejected'].includes(req.body?.status)
       ? req.body.status
       : 'approved';
-    await db.collection('questionSuggestions').doc(req.params.suggestionId).update({ status });
-    return res.json({ ok: true, status });
+    const ref = db.collection('questionSuggestions').doc(req.params.suggestionId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Sugestão não encontrada.' });
+    }
+    const existing = snap.data() || {};
+    const statusPatch = { status };
+    if (status === 'approved') {
+      statusPatch.approvedAt = new Date().toISOString();
+    }
+    await ref.update(statusPatch);
+
+    let calibration = null;
+    if (status === 'approved') {
+      calibration = await calibrateSuggestionDoc(ref, existing, {
+        force: Boolean(req.body?.recalibrate),
+      });
+    }
+
+    const updated = { id: snap.id, ...existing, ...statusPatch, ...(calibration || {}) };
+    return res.json({
+      ok: true,
+      status,
+      suggestion: updated,
+      calibrationWarning: calibration?.calibrationWarning || '',
+    });
   } catch (err) {
     console.error('POST /api/curator/suggestions/:id/status error:', err);
     return res.status(500).json({ error: 'Erro ao atualizar sugestão.' });
+  }
+});
+
+app.post('/api/curator/suggestions/:suggestionId/calibrate', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('questionSuggestions').doc(req.params.suggestionId);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Sugestão não encontrada.' });
+    }
+    const existing = snap.data() || {};
+    const calibration = await calibrateSuggestionDoc(ref, existing, { force: true });
+    return res.json({
+      ok: true,
+      suggestion: { id: snap.id, ...existing, ...calibration },
+      calibrationWarning: calibration.calibrationWarning || '',
+    });
+  } catch (err) {
+    console.error('POST /api/curator/suggestions/:id/calibrate error:', err);
+    return res.status(500).json({ error: 'Erro ao calibrar lista de respostas.' });
   }
 });
 
@@ -6595,6 +6683,118 @@ app.get('/api/curator/schedule', requireAuth, requireAdmin, async (req, res) => 
   } catch (err) {
     console.error('GET /api/curator/schedule error:', err);
     return res.status(500).json({ error: 'Erro ao carregar agenda de jornadas.' });
+  }
+});
+
+// Fill empty category slots in the Curator JourneyScheduler with audited, cooldown-safe SEED_JOURNEYS questions
+app.post('/api/curator/schedule/autopilot-fill', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const todayLisbonStr = getLisbonDateStr();
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.dateStr || ''))
+      ? String(req.body.dateStr)
+      : addDaysToDateStr(todayLisbonStr, 1);
+    const cooldownDays = Math.max(1, Math.min(60, Number(req.body?.cooldownDays) || DEFAULT_COOLDOWN_DAYS));
+    const filledSlots = new Set(
+      (Array.isArray(req.body?.filledSlots) ? req.body.filledSlots : [])
+        .map((n) => Number(n))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n < AUTOPILOT_CORE_CATEGORIES.length)
+    );
+    const existingPrompts = new Set(
+      (Array.isArray(req.body?.existingPrompts) ? req.body.existingPrompts : [])
+        .map((p) => computePromptHash(String(p || '')))
+        .filter(Boolean)
+    );
+
+    const all = await getAllJourneys();
+    const cooldownMap = getTopicCooldownMap(dateStr, all, cooldownDays);
+    const monthNum = Number(dateStr.slice(5, 7));
+    const allowSeasonal = monthNum === 12;
+
+    const lastUsedByPrompt = new Map();
+    const dailyJourneys = all
+      .filter((j) => !j.isSpecial && !j.isSub15 && j.dateStr)
+      .sort((a, b) => (a.dateStr || '').localeCompare(b.dateStr || ''));
+    for (const j of dailyJourneys) {
+      for (const q of j.questions || []) {
+        const ph = computePromptHash(q.prompt || '');
+        if (ph) lastUsedByPrompt.set(ph, j.dateStr);
+      }
+    }
+
+    const poolByCategory = new Map(AUTOPILOT_CORE_CATEGORIES.map((c) => [c, []]));
+    const seenPrompts = new Set();
+    for (const sj of SEED_JOURNEYS) {
+      if (sj.isSub15) continue;
+      for (const q of sj.questions || []) {
+        const ph = computePromptHash(q.prompt || '');
+        if (!ph || seenPrompts.has(ph) || existingPrompts.has(ph)) continue;
+        if (!allowSeasonal && isSeasonalPrompt(q.prompt)) continue;
+        const cat = AUTOPILOT_CORE_CATEGORIES.includes(q.category)
+          ? q.category
+          : q.category === 'Geografia & Território'
+            ? 'Geografia'
+            : q.category === 'Gastronomia'
+              ? 'Vida Portuguesa'
+              : 'Cultura Geral';
+        const tag = q.topicTag || inferTopicTag(q);
+        seenPrompts.add(ph);
+        poolByCategory.get(cat).push({
+          ...q,
+          category: cat,
+          topicTag: tag,
+          _promptHash: ph,
+          _lastUsed: lastUsedByPrompt.get(ph) || '0000-00-00',
+          _inCooldown: Boolean(cooldownMap[tag]),
+        });
+      }
+    }
+
+    const pickedSlots = [];
+    const usedHashes = new Set(existingPrompts);
+    const usedTags = new Set();
+    for (let ci = 0; ci < AUTOPILOT_CORE_CATEGORIES.length; ci++) {
+      if (filledSlots.has(ci)) continue;
+      const cat = AUTOPILOT_CORE_CATEGORIES[ci];
+      const candidates = (poolByCategory.get(cat) || []).filter((c) => !usedHashes.has(c._promptHash));
+      if (candidates.length === 0) continue;
+
+      // Prefer non-cooldown tags & oldest-used prompts
+      candidates.sort((a, b) => {
+        if (a._inCooldown !== b._inCooldown) return a._inCooldown ? 1 : -1;
+        const aDupTag = usedTags.has(a.topicTag) ? 1 : 0;
+        const bDupTag = usedTags.has(b.topicTag) ? 1 : 0;
+        if (aDupTag !== bDupTag) return aDupTag - bDupTag;
+        const dCmp = a._lastUsed.localeCompare(b._lastUsed);
+        if (dCmp !== 0) return dCmp;
+        const ha = deterministicHash(`${dateStr}:${cat}:${a._promptHash}`);
+        const hb = deterministicHash(`${dateStr}:${cat}:${b._promptHash}`);
+        return ha - hb;
+      });
+
+      const picked = candidates[0];
+      usedHashes.add(picked._promptHash);
+      usedTags.add(picked.topicTag);
+      const calibratedAnswers = (picked.answers || []).map((a) => ({
+        name: a.name,
+        km: getCalibratedCuratedKm(picked, a),
+        aliases: Array.isArray(a.aliases) ? a.aliases : [],
+      }));
+      pickedSlots.push({
+        index: ci,
+        category: cat,
+        topicTag: picked.topicTag,
+        prompt: picked.prompt,
+        ruleNote: picked.ruleNote || '',
+        isPerson: Boolean(picked.isPerson),
+        fromCuratedBank: true,
+        answers: calibratedAnswers,
+      });
+    }
+
+    return res.json({ ok: true, dateStr, slots: pickedSlots });
+  } catch (err) {
+    console.error('POST /api/curator/schedule/autopilot-fill error:', err);
+    return res.status(500).json({ error: 'Erro ao preencher perguntas com o Autopiloto.' });
   }
 });
 

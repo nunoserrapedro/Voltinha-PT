@@ -12,6 +12,7 @@ import {
   Play,
   Settings,
   ShieldCheck,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { ANIMALS } from '../data/animals.js';
@@ -265,6 +266,8 @@ export function MoreView({
   const [missedStatusMsg, setMissedStatusMsg] = useState('');
   const [curatorLoading, setCuratorLoading] = useState(false);
   const [appealKmChoice, setAppealKmChoice] = useState({});
+  const [suggestionBusyId, setSuggestionBusyId] = useState('');
+  const [suggestionNotice, setSuggestionNotice] = useState('');
 
   // Curator monetization form
   const [cfgForm, setCfgForm] = useState({
@@ -378,11 +381,52 @@ export function MoreView({
   }
 
   async function handleSuggestionStatus(id, status) {
-    await apiFetch(`/api/curator/suggestions/${id}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    });
-    await loadCurator();
+    setSuggestionBusyId(id);
+    setSuggestionNotice('');
+    try {
+      const res = await apiFetch(`/api/curator/suggestions/${id}/status`, {
+        method: 'POST',
+        timeoutMs: 25000,
+        body: JSON.stringify({ status }),
+      });
+      if (status === 'approved') {
+        const count = res?.suggestion?.calibratedAnswers?.length || 0;
+        const lynx = (res?.suggestion?.calibratedAnswers || []).filter((a) => Number(a.km) >= 100).length;
+        setSuggestionNotice(
+          res?.calibrationWarning
+            ? `Sugestão aprovada com ${count} respostas (aviso IA: ${res.calibrationWarning}).`
+            : `Sugestão aprovada e calibrada com ${count} respostas (${lynx} ${lynx === 1 ? 'Lince' : 'Linces'}). Pronta para promover para a Agenda!`
+        );
+      }
+      await loadCurator();
+    } catch (err) {
+      setSuggestionNotice(err.message || 'Erro ao atualizar sugestão.');
+    } finally {
+      setSuggestionBusyId('');
+    }
+  }
+
+  async function handleCalibrateSuggestion(id) {
+    setSuggestionBusyId(id);
+    setSuggestionNotice('');
+    try {
+      const res = await apiFetch(`/api/curator/suggestions/${id}/calibrate`, {
+        method: 'POST',
+        timeoutMs: 25000,
+      });
+      const count = res?.suggestion?.calibratedAnswers?.length || 0;
+      const lynx = (res?.suggestion?.calibratedAnswers || []).filter((a) => Number(a.km) >= 100).length;
+      setSuggestionNotice(
+        res?.calibrationWarning
+          ? `Lista recalibrada com ${count} respostas (aviso IA: ${res.calibrationWarning}).`
+          : `Lista calibrada com IA: ${count} respostas (${lynx} ${lynx === 1 ? 'Lince' : 'Linces'}).`
+      );
+      await loadCurator();
+    } catch (err) {
+      setSuggestionNotice(err.message || 'Erro ao calibrar lista.');
+    } finally {
+      setSuggestionBusyId('');
+    }
   }
 
   async function handleSaveCuratorConfig(e) {
@@ -986,41 +1030,98 @@ export function MoreView({
 
               <div className="card stack-md">
                 <h2 style={{ fontSize: '1.3rem' }}>Sugestões de Perguntas da Comunidade ({curatorData.suggestions.length})</h2>
+                {suggestionNotice && (
+                  <div className="banner banner-blue" style={{ padding: '0.6rem 0.9rem', fontSize: '0.86rem' }}>
+                    <span>{suggestionNotice}</span>
+                  </div>
+                )}
                 {curatorData.suggestions.length === 0 ? (
                   <p style={{ color: 'var(--ink-muted)' }}>Sem sugestões submetidas ainda.</p>
                 ) : (
-                  curatorData.suggestions.map((sg) => (
-                    <div key={sg.id} className="card-subtle stack-sm">
-                      <div className="row-between">
-                        <span className="category-tag">{sg.category} · {sg.authorName || 'Anónimo'} {sg.district ? `(${sg.district})` : ''}</span>
-                        <span className="km-badge" style={{ background: 'var(--azulejo-soft)', color: 'var(--azulejo)' }}>{sg.status}</span>
-                      </div>
-                      <strong>{sg.prompt}</strong>
-                      {sg.ruleNote && <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>{sg.ruleNote}</div>}
-                      {sg.exampleAnswers && <div style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>Exemplos: {sg.exampleAnswers}</div>}
-                      <div className="row">
-                        <button
-                          className="btn btn-terracotta btn-sm"
-                          onClick={() => {
-                            setImportedSuggestion(sg);
-                            setCuratorSubtab('scheduler');
-                          }}
-                        >
-                          <Calendar size={14} /> Promover para Agenda (+ crédito)
-                        </button>
-                        {sg.status === 'pending' && (
-                          <>
-                            <button className="btn btn-primary btn-sm" onClick={() => handleSuggestionStatus(sg.id, 'approved')}>
-                              Aprovar
-                            </button>
-                            <button className="btn btn-secondary btn-sm" onClick={() => handleSuggestionStatus(sg.id, 'rejected')}>
-                              Arquivar
-                            </button>
-                          </>
+                  curatorData.suggestions.map((sg) => {
+                    const calAnswers = Array.isArray(sg.calibratedAnswers) ? sg.calibratedAnswers : [];
+                    const calLynx = calAnswers.filter((a) => Number(a.km) >= 100).length;
+                    const isBusy = suggestionBusyId === sg.id;
+                    const displayPrompt = sg.calibratedPrompt || sg.prompt;
+                    const displayRule = sg.calibratedRuleNote || sg.ruleNote;
+
+                    return (
+                      <div key={sg.id} className="card-subtle stack-sm">
+                        <div className="row-between" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+                          <span className="category-tag">{sg.category} · {sg.authorName || 'Anónimo'} {sg.district ? `(${sg.district})` : ''}</span>
+                          <div className="row" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+                            {calAnswers.length > 0 && (
+                              <span className="km-badge" style={{ background: 'var(--olive-soft)', color: 'var(--olive)' }}>
+                                Calibrada · {calAnswers.length} resp. · {calLynx} {calLynx === 1 ? 'Lince' : 'Linces'}
+                              </span>
+                            )}
+                            <span className="km-badge" style={{ background: 'var(--azulejo-soft)', color: 'var(--azulejo)' }}>{sg.status}</span>
+                          </div>
+                        </div>
+                        <strong>{displayPrompt}</strong>
+                        {displayRule && <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>{displayRule}</div>}
+                        {calAnswers.length > 0 ? (
+                          <details style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>
+                            <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                              Ver lista calibrada ({calAnswers.length} respostas)
+                            </summary>
+                            <div className="answer-tier-grid" style={{ marginTop: '0.45rem' }}>
+                              {calAnswers.map((a) => (
+                                <span key={a.name} className="answer-chip" style={{ fontSize: '0.78rem' }}>
+                                  {a.name} <strong>({a.km} km)</strong>
+                                </span>
+                              ))}
+                            </div>
+                          </details>
+                        ) : (
+                          sg.exampleAnswers && (
+                            <div style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>Exemplos: {sg.exampleAnswers}</div>
+                          )
                         )}
+                        <div className="row" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+                          {sg.status === 'pending' && (
+                            <>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                disabled={isBusy}
+                                onClick={() => handleSuggestionStatus(sg.id, 'approved')}
+                              >
+                                <Sparkles size={14} />
+                                {isBusy ? 'A aprovar e calibrar…' : 'Aprovar e calibrar'}
+                              </button>
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                disabled={isBusy}
+                                onClick={() => handleSuggestionStatus(sg.id, 'rejected')}
+                              >
+                                Arquivar
+                              </button>
+                            </>
+                          )}
+                          <button
+                            className="btn btn-terracotta btn-sm"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setImportedSuggestion(sg);
+                              setCuratorSubtab('scheduler');
+                            }}
+                          >
+                            <Calendar size={14} /> Promover para Agenda (+ crédito)
+                          </button>
+                          {sg.status !== 'rejected' && (
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              disabled={isBusy}
+                              onClick={() => handleCalibrateSuggestion(sg.id)}
+                            >
+                              <Sparkles size={14} />
+                              {isBusy ? 'A calibrar…' : calAnswers.length > 0 ? 'Recalibrar IA' : 'Calibrar IA'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>

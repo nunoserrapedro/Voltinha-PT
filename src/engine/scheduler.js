@@ -332,12 +332,17 @@ export function validateCandidateJourney(
     return { valid: false, errors, warnings };
   }
 
-  // Build historical promptHash index
+  // Build historical promptHash index (keep the closest date to target dateStr)
   const seenPrompts = new Map();
   for (const j of existingJourneys || []) {
     for (const q of j.questions || []) {
       const h = q.promptHash || computePromptHash(q.prompt);
-      if (h) seenPrompts.set(h, { number: j.number, dateStr: j.dateStr, prompt: q.prompt });
+      if (!h) continue;
+      const gap = daysApartAbs(j.dateStr, dateStr);
+      const prev = seenPrompts.get(h);
+      if (!prev || gap < prev.gap) {
+        seenPrompts.set(h, { number: j.number, dateStr: j.dateStr, prompt: q.prompt, gap });
+      }
     }
   }
 
@@ -356,9 +361,17 @@ export function validateCandidateJourney(
       errors.push(`Pergunta ${num}: escreve um enunciado com pelo menos 8 caracteres.`);
     } else if (seenPrompts.has(hash)) {
       const prev = seenPrompts.get(hash);
-      errors.push(
-        `Pergunta ${num} é duplicada da Jornada #${String(prev.number).padStart(3, '0')} (${prev.dateStr}): "${prev.prompt}".`
-      );
+      const allowCuratedReuse =
+        Boolean(q?.fromCuratedBank) && (prev.gap >= cooldownDays || allowCooldownOverride);
+      if (allowCuratedReuse) {
+        warnings.push(
+          `Pergunta ${num} (Autopiloto) reutiliza pergunta auditada de #${String(prev.number).padStart(3, '0')} (${prev.dateStr}, há ${prev.gap}d).`
+        );
+      } else {
+        errors.push(
+          `Pergunta ${num} é duplicada da Jornada #${String(prev.number).padStart(3, '0')} (${prev.dateStr}): "${prev.prompt}".`
+        );
+      }
     } else if (localHashes.has(hash)) {
       errors.push(`Pergunta ${num} repete outra pergunta dentro desta mesma jornada.`);
     }

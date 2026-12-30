@@ -5,6 +5,7 @@
  */
 
 import { GoogleAuth } from 'google-auth-library';
+import { normalizePt } from './matcher.js';
 
 const GCP_PROJECT = process.env.GOOGLE_CLOUD_PROJECT || 'terriola-pt-game';
 const VERTEX_LOCATION = 'global';
@@ -377,5 +378,289 @@ export async function judgeDailyAnswerLive({
     clearTimeout(timer);
   }
 }
+
+const VALID_CALIBRATED_KM = [10, 25, 40, 55, 75, 100];
+const MAX_SUGGESTION_SEEDED_LYNX = 2;
+
+function cleanAnswerLabel(raw) {
+  return String(raw || '')
+    .replace(/^(?:comuns?|médias?|medias?|raras?|difíceis?|dificeis?|exemplos?|ex\.?|respostas?)\s*:\s*/i, '')
+    .replace(/^\s*[-*•\d.)]+\s+/, '')
+    .replace(/\.$/, '')
+    .trim();
+}
+
+function splitParentheticalAlias(rawName) {
+  const m = String(rawName || '').match(/^([^(]+?)\s*\(\s*(?:ou|tamb[ée]m|aka|ex\.?:?)?\s*([^)]+)\)\s*$/i);
+  if (!m) return { name: rawName, extraAliases: [] };
+  const name = m[1].trim();
+  const extraAliases = m[2]
+    .split(/[,;/|]|\bou\b/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2 && s.length <= 64);
+  return { name: name || rawName, extraAliases };
+}
+
+/**
+ * Deterministic Option-A sanitizer for any answer list (AI-generated or fallback):
+ * - Strips heading prefixes (e.g. "Comuns:", "Raras:") and parenthetical "(ou ...)" variants
+ * - Deduplicates by normalizePt(name)
+ * - Enforces valid km tiers (10, 25, 40, 55, 75, 100)
+ * - Caps seeded 100 km (Lince) answers to at most MAX_SUGGESTION_SEEDED_LYNX (2),
+ *   demoting any overflow 100 km answers to 75 km (Lontra).
+ */
+export function sanitizeCalibratedAnswers(rawAnswers = [], maxLynx = MAX_SUGGESTION_SEEDED_LYNX) {
+  const byNorm = new Map();
+  const ordered = [];
+
+  for (const item of Array.isArray(rawAnswers) ? rawAnswers : []) {
+    const rawName = typeof item === 'string' ? item : item?.name;
+    const stripped = cleanAnswerLabel(rawName);
+    if (!stripped) continue;
+    const { name, extraAliases } = splitParentheticalAlias(stripped);
+    const cleanName = name.trim().slice(0, 64);
+    const norm = normalizePt(cleanName);
+    if (!norm || cleanName.length < 2) continue;
+
+    const rawKm = Number(typeof item === 'object' ? item?.km : 40);
+    const km = VALID_CALIBRATED_KM.includes(rawKm) ? rawKm : 40;
+    const inputAliases = Array.isArray(item?.aliases) ? item.aliases : [];
+    const mergedAliases = [];
+    const seenAlias = new Set([norm]);
+    for (const al of [...inputAliases, ...extraAliases]) {
+      const cleanAl = cleanAnswerLabel(al).slice(0, 64);
+      const normAl = normalizePt(cleanAl);
+      if (cleanAl.length >= 2 && normAl && !seenAlias.has(normAl)) {
+        seenAlias.add(normAl);
+        mergedAliases.push(cleanAl);
+      }
+    }
+
+    if (byNorm.has(norm)) {
+      const existing = byNorm.get(norm);
+      const exSeen = new Set([norm, ...(existing.aliases || []).map((a) => normalizePt(a))]);
+      for (const al of mergedAliases) {
+        const na = normalizePt(al);
+        if (na && !exSeen.has(na)) {
+          exSeen.add(na);
+          existing.aliases.push(al);
+        }
+      }
+      continue;
+    }
+
+    const entry = {
+      name: cleanName,
+      km,
+      aliases: mergedAliases.slice(0, 6),
+    };
+    byNorm.set(norm, entry);
+    ordered.push(entry);
+  }
+
+  // Sort ascending by km (10 -> 100) while preserving relative order within each tier
+  ordered.sort((a, b) => a.km - b.km);
+
+  // Enforce Option A: at most `maxLynx` (2) seeded 100 km Lince answers
+  const lynxItems = ordered.filter((a) => a.km === 100);
+  if (lynxItems.length > maxLynx) {
+    const keepNames = new Set(lynxItems.slice(-maxLynx).map((a) => normalizePt(a.name)));
+    for (const item of ordered) {
+      if (item.km === 100 && !keepNames.has(normalizePt(item.name))) {
+        item.km = 75;
+      }
+    }
+    ordered.sort((a, b) => a.km - b.km);
+  }
+
+  return ordered.slice(0, 60);
+}
+
+/**
+ * Clean non-AI fallback parser for community suggestion exampleAnswers.
+ * Handles section prefixes ("Comuns:", "Raras:") and distributes km tiers across 10-75
+ * (reserving at most 2 Lince 100 km slots only when >= 12 examples were provided).
+ */
+export function parseExampleAnswersFallback(exampleAnswers = '') {
+  const text = String(exampleAnswers || '');
+  const lines = text.split(/\n+/);
+  const rawItems = [];
+  let sectionHint = null; // 'common' | 'mid' | 'rare' | null
+
+  for (const line of lines) {
+    let working = line.trim();
+    if (!working) continue;
+    if (/^comuns?\s*:/i.test(working)) {
+      sectionHint = 'common';
+      working = working.replace(/^comuns?\s*:\s*/i, '');
+    } else if (/^(?:m[ée]dias?|interm[ée]dias?)\s*:/i.test(working)) {
+      sectionHint = 'mid';
+      working = working.replace(/^(?:m[ée]dias?|interm[ée]dias?)\s*:\s*/i, '');
+    } else if (/^(?:raras?|dif[íi]ceis?)\s*:/i.test(working)) {
+      sectionHint = 'rare';
+      working = working.replace(/^(?:raras?|dif[íi]ceis?)\s*:\s*/i, '');
+    }
+
+    const parts = working
+      .split(/[,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      rawItems.push({ name: part, sectionHint });
+    }
+  }
+
+  const total = rawItems.length;
+  const withKm = rawItems.map((item, idx) => {
+    let km = 40;
+    if (item.sectionHint === 'common') {
+      km = idx < 3 ? 10 : 25;
+    } else if (item.sectionHint === 'mid') {
+      km = 40;
+    } else if (item.sectionHint === 'rare') {
+      km = idx >= total - 2 && total >= 12 ? 100 : idx % 2 === 0 ? 55 : 75;
+    } else {
+      const ratio = total > 1 ? idx / (total - 1) : 0;
+      if (ratio < 0.2) km = 10;
+      else if (ratio < 0.42) km = 25;
+      else if (ratio < 0.65) km = 40;
+      else if (ratio < 0.84) km = 55;
+      else if (total >= 12 && idx >= total - 2) km = 100;
+      else km = 75;
+    }
+    return { name: item.name, km, aliases: [] };
+  });
+
+  return sanitizeCalibratedAnswers(withKm, MAX_SUGGESTION_SEEDED_LYNX);
+}
+
+/**
+ * Generates a full, factually verified, Option-A-calibrated pt-PT answer list
+ * when a Curator approves a community question suggestion.
+ */
+export async function generateCalibratedAnswersForSuggestion({
+  prompt,
+  category = 'Vida Portuguesa',
+  ruleNote = '',
+  exampleAnswers = '',
+}) {
+  const cleanPrompt = String(prompt || '').trim();
+  const cleanRule = String(ruleNote || '').trim();
+  const cleanExamples = String(exampleAnswers || '').trim();
+  if (cleanPrompt.length < 6) {
+    return { ok: false, reason: 'Enunciado demasiado curto.', answers: [] };
+  }
+
+  let token = '';
+  try {
+    token = await getVertexAccessToken();
+  } catch (err) {
+    return {
+      ok: false,
+      reason: `Vertex auth indisponível: ${err.message}`,
+      answers: parseExampleAnswersFallback(cleanExamples),
+    };
+  }
+  if (!token) {
+    return {
+      ok: false,
+      reason: 'Sem token Vertex AI.',
+      answers: parseExampleAnswersFallback(cleanExamples),
+    };
+  }
+
+  const endpoint = getVertexEndpoint();
+
+  const systemPrompt = [
+    'És o Curador Chefe da Voltinha (voltinha.pt), o jogo diário português de trivia ao estilo Pointless/Boreen.',
+    'Quando um administrador aprova uma sugestão de pergunta da comunidade, preparas a lista calibrada de respostas em Português Europeu (pt-PT).',
+    'REGRAS OBRIGATÓRIAS:',
+    '1. RIGOR FACTUAL ABSOLUTO: inclui APENAS respostas 100% reais, verificáveis e que cumpram rigorosamente a pergunta e a regra. Nunca inventes nomes.',
+    '2. PRESERVA OS EXEMPLOS VÁLIDOS do utilizador (limpando prefixos como "Comuns:", "Raras:" e movendo variantes entre parênteses como "(ou SIS Sachs)" para aliases) e expande para um total de 24 a 38 respostas reais bem escolhidas.',
+    '3. ESCALA DE RARIDADE (Opção A — calibração rigorosa para jogadores em Portugal com 30s):',
+    '   - 10 km (Pardal): 4 a 6 respostas mais óbvias que toda a gente diz primeiro.',
+    '   - 25 km (Ouriço): 5 a 7 respostas muito conhecidas.',
+    '   - 40 km (Raposa): 5 a 7 respostas intermédias sólidas.',
+    '   - 55 km (Lebre): 4 a 6 respostas exigentes/nicho.',
+    '   - 75 km (Lontra): 4 a 8 respostas raras de especialista.',
+    '   - 100 km (Lince-ibérico): EXATAMENTE 2 respostas raríssimas ("1 em 200 pessoas em Portugal em 30s"). NUNCA mais do que 2 respostas de 100 km!',
+    '4. ALIASES: inclui alcunhas, formas curtas ou grafias alternativas naturais em pt-PT (ex.: "Lux Frágil" -> aliases ["Lux", "Frágil"]).',
+    '5. ENUNCIADO E REGRA: devolve `calibratedPrompt` limpo em pt-PT (mantendo a ideia original) e `calibratedRuleNote` curto e claro em pt-PT (essencial para orientar os jogadores e o Juiz IA).',
+    '6. Responde APENAS em JSON válido com o formato exato:',
+    '{"calibratedPrompt": string, "calibratedRuleNote": string, "answers": [{"name": string, "km": 10|25|40|55|75|100, "aliases": string[]}]}',
+  ].join('\n');
+
+  const userPrompt = [
+    `Categoria: ${category}`,
+    `Pergunta sugerida: ${cleanPrompt}`,
+    cleanRule ? `Regra sugerida: ${cleanRule}` : 'Regra sugerida: (nenhuma — cria uma regra curta e clara em pt-PT)',
+    cleanExamples ? `Exemplos do jogador:\n${cleanExamples}` : 'Exemplos do jogador: (nenhum)',
+  ].join('\n\n');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 3200,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '');
+      console.warn(`[aiJudge/calibrate] Vertex HTTP ${res.status}: ${errTxt.slice(0, 180)}`);
+      return {
+        ok: false,
+        reason: `Vertex HTTP ${res.status}`,
+        answers: parseExampleAnswersFallback(cleanExamples),
+      };
+    }
+
+    const data = await res.json();
+    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = JSON.parse(rawJson);
+    const calibratedAnswers = sanitizeCalibratedAnswers(parsed?.answers || [], MAX_SUGGESTION_SEEDED_LYNX);
+
+    if (calibratedAnswers.length < 5) {
+      return {
+        ok: false,
+        reason: 'Lista gerada com menos de 5 respostas válidas.',
+        answers: parseExampleAnswersFallback(cleanExamples),
+      };
+    }
+
+    return {
+      ok: true,
+      source: 'vertex_ai',
+      calibratedPrompt: String(parsed?.calibratedPrompt || cleanPrompt).trim().slice(0, 200) || cleanPrompt,
+      calibratedRuleNote: String(parsed?.calibratedRuleNote || cleanRule).trim().slice(0, 220) || cleanRule,
+      answers: calibratedAnswers,
+    };
+  } catch (err) {
+    console.warn('[aiJudge/calibrate] error:', err?.message || err);
+    return {
+      ok: false,
+      reason: err?.message || 'Erro ao calibrar com IA',
+      answers: parseExampleAnswersFallback(cleanExamples),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 
 

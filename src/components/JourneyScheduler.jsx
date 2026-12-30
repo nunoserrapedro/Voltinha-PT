@@ -6,11 +6,12 @@ import {
   Clock,
   Plus,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { CATEGORIES } from '../data/categories.js';
 import { ROUTE_LIST } from '../data/routes.js';
-import { TOPIC_TAGS, TOPIC_TAG_MAP, getSuggestedRouteForDate } from '../engine/scheduler.js';
+import { TOPIC_TAGS, TOPIC_TAG_MAP, getSuggestedRouteForDate, inferTopicTag } from '../engine/scheduler.js';
 import { apiFetch } from '../firebase.js';
 
 function createEmptyQuestions() {
@@ -23,10 +24,61 @@ function createEmptyQuestions() {
       ruleNote: '',
       suggestedBy: '',
       sourceSuggestionId: '',
+      fromCuratedBank: false,
       isPerson: false,
       answersRaw: '',
     };
   });
+}
+
+function formatAnswersToRaw(answers = []) {
+  return (Array.isArray(answers) ? answers : [])
+    .filter((a) => a && a.name)
+    .map((a) => {
+      const km = Number(a.km) || 40;
+      const aliases = Array.isArray(a.aliases) ? a.aliases.filter(Boolean) : [];
+      return aliases.length > 0 ? `${a.name} | ${km} | ${aliases.join(', ')}` : `${a.name} | ${km}`;
+    })
+    .join('\n');
+}
+
+function fallbackFormatExamples(exampleAnswers = '') {
+  const lines = String(exampleAnswers || '').split(/\n+/);
+  const items = [];
+  let hint = null;
+  for (const line of lines) {
+    let w = line.trim();
+    if (!w) continue;
+    if (/^comuns?\s*:/i.test(w)) {
+      hint = 'common';
+      w = w.replace(/^comuns?\s*:\s*/i, '');
+    } else if (/^(?:raras?|dif[íi]ceis?)\s*:/i.test(w)) {
+      hint = 'rare';
+      w = w.replace(/^(?:raras?|dif[íi]ceis?)\s*:\s*/i, '');
+    }
+    for (const part of w.split(/[,;]+/).map((s) => s.trim()).filter(Boolean)) {
+      const clean = part.replace(/\.$/, '').trim();
+      const m = clean.match(/^([^(]+?)\s*\(\s*(?:ou|aka)?\s*([^)]+)\)\s*$/i);
+      if (m) {
+        items.push({ name: m[1].trim(), aliases: [m[2].trim()], hint });
+      } else {
+        items.push({ name: clean, aliases: [], hint });
+      }
+    }
+  }
+  const total = items.length;
+  return formatAnswersToRaw(
+    items.map((it, i) => {
+      let km = 40;
+      if (it.hint === 'common') km = i < 3 ? 10 : 25;
+      else if (it.hint === 'rare') km = i >= total - 2 && total >= 12 ? 100 : i % 2 === 0 ? 55 : 75;
+      else {
+        const ratio = total > 1 ? i / (total - 1) : 0;
+        km = ratio < 0.2 ? 10 : ratio < 0.42 ? 25 : ratio < 0.65 ? 40 : ratio < 0.84 ? 55 : total >= 12 && i >= total - 2 ? 100 : 75;
+      }
+      return { name: it.name, km, aliases: it.aliases };
+    })
+  );
 }
 
 function parseAnswersRaw(raw) {
@@ -61,6 +113,7 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
 
   const [validation, setValidation] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [fillingAutopilot, setFillingAutopilot] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -90,17 +143,22 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
     loadSchedule('', cooldownDays);
   }, []);
 
-  // Import a community UGC suggestion directly into the matching category slot with author credit
+  // Import a community UGC suggestion directly into the matching category slot with calibrated answers & author credit
   useEffect(() => {
     if (!importedSuggestion) return;
     const catIdx = CATEGORIES.indexOf(importedSuggestion.category);
     const targetIdx = catIdx >= 0 ? catIdx : 0;
-    const rawLines = (importedSuggestion.exampleAnswers || '')
-      .split(/[,;\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((name, i) => `${name} | ${[10, 25, 40, 55, 75, 100][Math.min(5, i)]}`)
-      .join('\n');
+    const hasCalibrated =
+      Array.isArray(importedSuggestion.calibratedAnswers) && importedSuggestion.calibratedAnswers.length > 0;
+    const rawLines = hasCalibrated
+      ? formatAnswersToRaw(importedSuggestion.calibratedAnswers)
+      : fallbackFormatExamples(importedSuggestion.exampleAnswers || '');
+    const nextPrompt = importedSuggestion.calibratedPrompt || importedSuggestion.prompt || '';
+    const nextRule = importedSuggestion.calibratedRuleNote || importedSuggestion.ruleNote || '';
+    const inferredTag = inferTopicTag({
+      prompt: nextPrompt,
+      category: CATEGORIES[targetIdx],
+    });
 
     const creditParts = [importedSuggestion.authorName, importedSuggestion.district]
       .map((v) => String(v || '').trim())
@@ -112,17 +170,21 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
         idx === targetIdx
           ? {
               ...q,
-              prompt: importedSuggestion.prompt || q.prompt,
-              ruleNote: importedSuggestion.ruleNote || q.ruleNote,
+              topicTag: inferredTag || q.topicTag,
+              prompt: nextPrompt || q.prompt,
+              ruleNote: nextRule || q.ruleNote,
               suggestedBy: creditLabel || q.suggestedBy,
               sourceSuggestionId: importedSuggestion.id || '',
+              fromCuratedBank: false,
               answersRaw: rawLines || q.answersRaw,
             }
           : q
       )
     );
     setStatusMsg(
-      `Sugestão promovida para a Pergunta ${targetIdx + 1} (${CATEGORIES[targetIdx]})${creditLabel ? ` com crédito "${creditLabel}"` : ''}!`
+      hasCalibrated
+        ? `Sugestão promovida para a Pergunta ${targetIdx + 1} (${CATEGORIES[targetIdx]}) com ${importedSuggestion.calibratedAnswers.length} respostas calibradas${creditLabel ? ` e crédito "${creditLabel}"` : ''}! Usa "Preencher vazias (Autopiloto)" para completar as restantes 6 perguntas.`
+        : `Sugestão promovida para a Pergunta ${targetIdx + 1} (${CATEGORIES[targetIdx]})${creditLabel ? ` com crédito "${creditLabel}"` : ''}!`
     );
     onClearImport?.();
   }, [importedSuggestion]);
@@ -143,8 +205,78 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
   }
 
   function updateQuestion(idx, partial) {
-    setQuestions((prev) => prev.map((q, i) => (i === idx ? { ...q, ...partial } : q)));
+    setQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== idx) return q;
+        const editedPrompt = partial.prompt !== undefined && partial.prompt !== q.prompt;
+        return {
+          ...q,
+          ...partial,
+          ...(editedPrompt ? { fromCuratedBank: false } : {}),
+        };
+      })
+    );
     setValidation(null);
+  }
+
+  async function handleAutopilotFill() {
+    setFillingAutopilot(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const filledSlots = [];
+      const existingPrompts = [];
+      questions.forEach((q, idx) => {
+        if (q.prompt.trim().length > 0 && parseAnswersRaw(q.answersRaw).length > 0) {
+          filledSlots.push(idx);
+          existingPrompts.push(q.prompt.trim());
+        }
+      });
+      if (filledSlots.length >= questions.length) {
+        setStatusMsg('Todas as 7 perguntas já estão preenchidas.');
+        return;
+      }
+      const res = await apiFetch('/api/curator/schedule/autopilot-fill', {
+        method: 'POST',
+        body: JSON.stringify({
+          dateStr,
+          cooldownDays,
+          filledSlots,
+          existingPrompts,
+        }),
+      });
+      const slots = Array.isArray(res?.slots) ? res.slots : [];
+      if (slots.length === 0) {
+        setErrorMsg('Não foram encontradas perguntas elegíveis no banco para preencher.');
+        return;
+      }
+      const byIdx = new Map(slots.map((s) => [s.index, s]));
+      setQuestions((prev) =>
+        prev.map((q, idx) => {
+          const fill = byIdx.get(idx);
+          if (!fill) return q;
+          return {
+            ...q,
+            topicTag: fill.topicTag || q.topicTag,
+            prompt: fill.prompt || '',
+            ruleNote: fill.ruleNote || '',
+            suggestedBy: '',
+            sourceSuggestionId: '',
+            fromCuratedBank: true,
+            isPerson: Boolean(fill.isPerson),
+            answersRaw: formatAnswersToRaw(fill.answers || []),
+          };
+        })
+      );
+      setValidation(null);
+      setStatusMsg(
+        `Autopiloto preencheu ${slots.length} ${slots.length === 1 ? 'pergunta vazia' : 'perguntas vazias'} com listas auditadas. Revê tudo e clica em "Agendar" para publicar.`
+      );
+    } catch (err) {
+      setErrorMsg(err.message || 'Erro ao preencher com o Autopiloto.');
+    } finally {
+      setFillingAutopilot(false);
+    }
   }
 
   function buildPayload() {
@@ -162,6 +294,7 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
         ruleNote: q.ruleNote.trim(),
         suggestedBy: (q.suggestedBy || '').trim(),
         sourceSuggestionId: q.sourceSuggestionId || '',
+        fromCuratedBank: Boolean(q.fromCuratedBank),
         isPerson: q.isPerson,
         answers: parseAnswersRaw(q.answersRaw),
       })),
@@ -341,13 +474,23 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
 
       {/* New Journey Builder */}
       <form className="card stack-md" onSubmit={handleSchedule}>
-        <div className="row-between">
+        <div className="row-between" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
           <div>
             <h2 style={{ fontSize: '1.3rem' }}>Agendar Nova Jornada (7 Perguntas)</h2>
             <p style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
               Valida automaticamente duplicados em todo o histórico e o cooldown de {cooldownDays} dias por tema.
             </p>
           </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleAutopilotFill}
+            disabled={fillingAutopilot || busy}
+            title="Preenche apenas as categorias ainda vazias usando perguntas auditadas fora de cooldown"
+          >
+            <Sparkles size={15} />
+            {fillingAutopilot ? 'A preencher…' : 'Preencher vazias (Autopiloto)'}
+          </button>
         </div>
 
         <div className="grid-3">
@@ -390,27 +533,42 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
           {questions.map((q, idx) => {
             const catTags = TOPIC_TAGS.filter((t) => t.category === q.category);
             const conflict = cooldownMap[q.topicTag];
-            const parsedCount = parseAnswersRaw(q.answersRaw).length;
+            const parsedList = parseAnswersRaw(q.answersRaw);
+            const parsedCount = parsedList.length;
+            const lynxCount = parsedList.filter((a) => a.km >= 100).length;
 
             return (
               <div key={q.category} className="card-subtle stack-sm">
-                <div className="row-between">
+                <div className="row-between" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
                   <span className="category-tag">
                     {idx + 1}. {q.category}
+                    {q.fromCuratedBank ? ' · Autopiloto' : ''}
                   </span>
-                  <div className="row">
+                  <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
                     {conflict ? (
                       <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--terracotta)' }}>
-                        ⚠️ Tema em cooldown (há {conflict.daysApart}d · #{String(conflict.journeyNumber).padStart(3, '0')})
+                        Tema em cooldown (há {conflict.daysApart}d · #{String(conflict.journeyNumber).padStart(3, '0')})
                       </span>
                     ) : (
                       <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--olive)' }}>
-                        ✓ Tema livre
+                        Tema livre
                       </span>
                     )}
                     <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
                       {parsedCount} respostas
                     </span>
+                    {parsedCount > 0 && (
+                      <span
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          color: lynxCount > 2 ? 'var(--terracotta)' : 'var(--ink-muted)',
+                        }}
+                        title="Opção A: no máximo 2 respostas de 100 km (Lince) por pergunta"
+                      >
+                        {lynxCount} {lynxCount === 1 ? 'Lince' : 'Linces'}{lynxCount > 2 ? ' (máx. 2)' : ''}
+                      </span>
+                    )}
                   </div>
                 </div>
 
