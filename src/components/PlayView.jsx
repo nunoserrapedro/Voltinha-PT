@@ -274,6 +274,15 @@ export default function PlayView({
           persistCompletedRun(saved.answers, user);
         } else {
           saveGuestRun(journey, saved.answers, !timerEnabled);
+          const localGuestRun = {
+            journeyId: journey?.id,
+            answers: saved.answers,
+            totalKm: saved.answers.reduce((s, a) => s + (a?.km || 0), 0),
+            timerOff: !timerEnabled,
+            completedAt: new Date().toISOString(),
+            isGuestLocalRun: true,
+          };
+          onRunSaved?.(localGuestRun, null, isArchivePlay);
         }
       } else if (isRecentReturn && saved.answers.length > 0) {
         // Player just returned from WhatsApp / Camera mid-game: resume directly on next question
@@ -694,6 +703,15 @@ export default function PlayView({
         await persistCompletedRun(answers, user);
       } else if (!user) {
         saveGuestRun(journey, answers, !timerEnabled);
+        const localGuestRun = {
+          journeyId: journey?.id,
+          answers,
+          totalKm: answers.reduce((s, a) => s + (a?.km || 0), 0),
+          timerOff: !timerEnabled,
+          completedAt: new Date().toISOString(),
+          isGuestLocalRun: true,
+        };
+        onRunSaved?.(localGuestRun, null, isArchivePlay);
         apiFetch(`/api/journeys/${journey.id}/record-guest`, {
           method: 'POST',
           body: JSON.stringify({
