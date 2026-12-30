@@ -6210,6 +6210,21 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       return Array.from(byPerson.values());
     };
 
+    const DEDUP_START_MS = Date.parse('2026-12-30T00:00:00Z');
+    const PRE_DEDUP_RATIO = 1.51;
+    const countNormalizedPeople = (dedupedList) => {
+      let tracked = 0;
+      let legacy = 0;
+      for (const s of dedupedList) {
+        if (s?.uid || s?.visitorId || (s?.lastSeenMs || 0) >= DEDUP_START_MS) {
+          tracked += 1;
+        } else {
+          legacy += 1;
+        }
+      }
+      return tracked + Math.round(legacy / PRE_DEDUP_RATIO);
+    };
+
     const buildWindow = (windowMs) => {
       const since = nowMs - windowMs;
       const winSessions = dedupeSessionsByPerson(
@@ -6226,7 +6241,7 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       const duelsCreated = winEvents.filter((e) => e.type === 'duel_created').length;
       const groupCreated = groupRooms.filter((g) => Date.parse(g.createdAt || '') >= since).length;
       return {
-        visitors: winSessions.length,
+        visitors: countNormalizedPeople(winSessions),
         signedIn: winSessions.filter((s) => s.isSignedIn).length,
         journeysStarted: started,
         journeysCompleted: completed,
@@ -6468,7 +6483,7 @@ app.get('/api/curator/traffic', requireAuth, requireAdmin, async (_req, res) => 
       const wComp = wEvents.filter((e) => e.type === 'journey_completed');
       weekly4w.push({
         label: w === 0 ? 'Esta sem.' : `${startLabel}–${endLabel}`,
-        visitors: wSessions.length,
+        visitors: countNormalizedPeople(wSessions),
         completed: wComp.length,
         classicCompleted: wComp.filter((e) => e.mode !== 'sub15').length,
         sub15Completed: wComp.filter((e) => e.mode === 'sub15').length,
