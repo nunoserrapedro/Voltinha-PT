@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Clock,
   Crown,
+  Lightbulb,
   MessageCircle,
   Play,
   Plus,
@@ -609,6 +610,12 @@ export default function FamilyPartyView({
 
         <h2 className="question-prompt">{currentQuestion.prompt}</h2>
         <p className="question-rule">{currentQuestion.ruleNote}</p>
+        {currentQuestion.suggestedBy && (
+          <span className="author-credit-chip">
+            <Lightbulb size={13} />
+            Pergunta sugerida por {currentQuestion.suggestedBy}
+          </span>
+        )}
 
         <div className={`answer-dock ${timerClass}`}>
           {timerSec > 0 && (

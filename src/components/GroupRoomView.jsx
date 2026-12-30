@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Crown,
+  Lightbulb,
   Lock,
   MessageCircle,
   Play,
@@ -671,6 +672,12 @@ export default function GroupRoomView({
           {currentQuestion.ruleNote && (
             <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>{currentQuestion.ruleNote}</p>
           )}
+          {currentQuestion.suggestedBy && (
+            <span className="author-credit-chip">
+              <Lightbulb size={13} />
+              Pergunta sugerida por {currentQuestion.suggestedBy}
+            </span>
+          )}
         </div>
 
         {myAnswer ? (
@@ -810,6 +817,12 @@ export default function GroupRoomView({
         </div>
 
         <h2 style={{ fontSize: '1.2rem' }}>{currentQuestion.prompt}</h2>
+        {currentQuestion.suggestedBy && (
+          <span className="author-credit-chip">
+            <Lightbulb size={13} />
+            Pergunta sugerida por {currentQuestion.suggestedBy}
+          </span>
+        )}
 
         <div className="stack-sm">
           {byRoundScore.map((p) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Play, Radio, Tv, Users } from 'lucide-react';
+import { ArrowRight, Lightbulb, Play, Radio, Tv, Users } from 'lucide-react';
 import { apiFetch } from '../firebase.js';
 
 export default function LiveRoomView({ user, journeys, onRequireSignIn }) {
@@ -285,6 +285,12 @@ export default function LiveRoomView({ user, journeys, onRequireSignIn }) {
               </div>
               <h2 className="question-prompt">{room.currentQuestion.prompt}</h2>
               <p className="question-rule">{room.currentQuestion.ruleNote}</p>
+              {room.currentQuestion.suggestedBy && (
+                <span className="author-credit-chip">
+                  <Lightbulb size={13} />
+                  Pergunta sugerida por {room.currentQuestion.suggestedBy}
+                </span>
+              )}
 
               {room.status === 'reveal' && room.currentQuestion.rarestExamples?.length > 0 && (
                 <div style={{ marginTop: '0.4rem' }}>
@@ -384,6 +390,12 @@ export default function LiveRoomView({ user, journeys, onRequireSignIn }) {
           </span>
           <h2 className="question-prompt">{room.currentQuestion.prompt}</h2>
           <p className="question-rule">{room.currentQuestion.ruleNote}</p>
+          {room.currentQuestion.suggestedBy && (
+            <span className="author-credit-chip">
+              <Lightbulb size={13} />
+              Pergunta sugerida por {room.currentQuestion.suggestedBy}
+            </span>
+          )}
 
           {alreadyAnsweredThisRound ? (
             <div className="banner banner-blue">

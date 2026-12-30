@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Check, Play, RotateCcw, Send, Users } from 'lucide-react';
+import { Copy, Check, Lightbulb, Play, RotateCcw, Send, Users } from 'lucide-react';
 import { apiFetch } from '../firebase.js';
 import { playChime, playSoftReject } from '../utils/sound.js';
 import { loadGuestNickname, saveGuestNickname } from '../utils/guestStorage.js';
@@ -1291,6 +1291,12 @@ export default function BombPartyView({ initialCode = '', profile }) {
         <h2 className="bomb-stage-prompt">{room.currentQuestion?.prompt}</h2>
         {room.currentQuestion?.ruleNote && (
           <p className="bomb-stage-hint">{room.currentQuestion.ruleNote}</p>
+        )}
+        {room.currentQuestion?.suggestedBy && (
+          <span className="author-credit-chip" style={{ alignSelf: 'center', marginBottom: '0.35rem' }}>
+            <Lightbulb size={13} />
+            Pergunta sugerida por {room.currentQuestion.suggestedBy}
+          </span>
         )}
 
         {/* Centerpiece: Animated Circular Fuse Dial */}

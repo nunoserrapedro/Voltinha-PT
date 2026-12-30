@@ -20,6 +20,7 @@ import { FaunaIcon } from './VoltinhaArt.jsx';
 import { LighthouseArchiveScene } from './PortugueseScenes.jsx';
 import { ROUTE_LIST } from '../data/routes.js';
 import { CATEGORIES } from '../data/categories.js';
+import { addDaysToDateStr } from '../engine/scheduler.js';
 import { apiFetch } from '../firebase.js';
 import AzulejoDivider from './AzulejoDivider.jsx';
 import { AdSenseSlot, BicaSupportCard } from './MonetizationWidgets.jsx';
@@ -38,6 +39,17 @@ function formatArchiveDatePt(dateStr) {
   const monthIdx = Number(m[2]) - 1;
   if (!day || monthIdx < 0 || monthIdx > 11) return dateStr;
   return `${day} ${PT_SHORT_MONTHS[monthIdx]}`;
+}
+
+function formatSuggestionCredit(sg) {
+  const saved = String(sg?.suggestedBy || '').trim();
+  if (saved) return saved;
+  const name = String(sg?.authorName || '').trim();
+  const dist = String(sg?.district || '').trim();
+  if (name && dist) return `${name} · ${dist}`;
+  if (name) return name;
+  if (dist) return `Viajante de ${dist}`;
+  return '';
 }
 
 export function ArchiveView({ journeys, user, appConfig = {}, onRequireSignIn, onPlayArchive }) {
@@ -88,6 +100,12 @@ export function ArchiveView({ journeys, user, appConfig = {}, onRequireSignIn, o
             <div key={q.index} className="archive-inspect-item stack-sm">
               <div className="category-tag">{q.index + 1}. {q.category}</div>
               <h3 style={{ fontSize: '1.05rem', margin: 0 }}>{q.prompt}</h3>
+              {q.suggestedBy && (
+                <span className="author-credit-chip">
+                  <Lightbulb size={13} />
+                  Pergunta sugerida por {q.suggestedBy}
+                </span>
+              )}
               <div className="answer-tier-grid">
                 {q.answers.map((a) => (
                   <span key={a.name} className="answer-chip" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -260,6 +278,7 @@ export function MoreView({
 
   // Curator state
   const [curatorData, setCuratorData] = useState({ appeals: [], suggestions: [] });
+  const [curatorSchedule, setCuratorSchedule] = useState(null);
   const [missedList, setMissedList] = useState([]);
   const [missedKmChoice, setMissedKmChoice] = useState({});
   const [missedAliasTarget, setMissedAliasTarget] = useState({});
@@ -268,6 +287,10 @@ export function MoreView({
   const [appealKmChoice, setAppealKmChoice] = useState({});
   const [suggestionBusyId, setSuggestionBusyId] = useState('');
   const [suggestionNotice, setSuggestionNotice] = useState('');
+  const [publishOpenId, setPublishOpenId] = useState('');
+  const [publishDate, setPublishDate] = useState('');
+  const [publishSlotIndex, setPublishSlotIndex] = useState(0);
+  const [publishCredit, setPublishCredit] = useState('');
 
   // Curator monetization form
   const [cfgForm, setCfgForm] = useState({
@@ -297,18 +320,21 @@ export function MoreView({
     setNickInput(profile?.nickname || '');
     setDistrictInput(profile?.district || '');
     if (profile?.nickname && !authorName) setAuthorName(profile.nickname);
+    if (profile?.district && !district) setDistrict(profile.district);
   }, [profile?.nickname, profile?.district]);
 
   async function loadCurator() {
     if (!isAdmin) return;
     setCuratorLoading(true);
     try {
-      const [overview, missedRes] = await Promise.all([
+      const [overview, missedRes, scheduleRes] = await Promise.all([
         apiFetch('/api/curator/overview'),
         apiFetch('/api/curator/missed').catch(() => ({ missed: [] })),
+        apiFetch('/api/curator/schedule').catch(() => null),
       ]);
       setCuratorData(overview);
       setMissedList(missedRes.missed || []);
+      if (scheduleRes) setCuratorSchedule(scheduleRes);
     } catch (err) {
       console.error(err);
     } finally {
@@ -424,6 +450,79 @@ export function MoreView({
       await loadCurator();
     } catch (err) {
       setSuggestionNotice(err.message || 'Erro ao calibrar lista.');
+    } finally {
+      setSuggestionBusyId('');
+    }
+  }
+
+  function getTomorrowLisbonStr() {
+    const baseToday = curatorSchedule?.todayLisbonStr || new Date().toISOString().slice(0, 10);
+    return addDaysToDateStr(baseToday, 1);
+  }
+
+  function getDefaultSlotForSuggestion(sg, dateStr) {
+    const upcoming = curatorSchedule?.upcomingJourneys || [];
+    const matchJourney = upcoming.find((j) => j.dateStr === dateStr);
+    if (matchJourney && Array.isArray(matchJourney.questions)) {
+      const idx = matchJourney.questions.findIndex((q) => q.category === sg.category);
+      if (idx >= 0) return idx;
+    }
+    const catIdx = CATEGORIES.indexOf(sg.category);
+    return catIdx >= 0 ? catIdx : 0;
+  }
+
+  function openPublishDrawer(sg) {
+    if (publishOpenId === sg.id) {
+      setPublishOpenId('');
+      return;
+    }
+    const tomorrow = getTomorrowLisbonStr();
+    const upcoming = curatorSchedule?.upcomingJourneys || [];
+    const defaultDate =
+      sg.scheduledDateStr && sg.scheduledDateStr >= tomorrow
+        ? sg.scheduledDateStr
+        : upcoming[0]?.dateStr || tomorrow;
+    setPublishOpenId(sg.id);
+    setPublishDate(defaultDate);
+    setPublishSlotIndex(
+      Number.isInteger(sg.scheduledSlotIndex) && sg.scheduledDateStr === defaultDate
+        ? sg.scheduledSlotIndex
+        : getDefaultSlotForSuggestion(sg, defaultDate)
+    );
+    setPublishCredit(formatSuggestionCredit(sg));
+  }
+
+  async function handlePublishSuggestion(sg) {
+    if (!publishDate) return;
+    setSuggestionBusyId(sg.id);
+    setSuggestionNotice('');
+    try {
+      const res = await apiFetch(`/api/curator/suggestions/${sg.id}/publish`, {
+        method: 'POST',
+        timeoutMs: 28000,
+        body: JSON.stringify({
+          dateStr: publishDate,
+          slotIndex: publishSlotIndex,
+          suggestedBy: publishCredit.trim(),
+        }),
+      });
+      const numLabel = `#${String(res.journey?.number || 0).padStart(3, '0')}`;
+      const creditNote = res.suggestedBy ? ` com crédito "${res.suggestedBy}"` : '';
+      const warnNote = res.calibrationWarning ? ` (aviso IA: ${res.calibrationWarning})` : '';
+      if (res.action === 'replaced') {
+        setSuggestionNotice(
+          `Publicada em ${res.journey.dateStr} (${numLabel} · P${res.slotIndex + 1} ${res.category})${creditNote}! Substituiu: "${res.replacedPrompt}".${warnNote}`
+        );
+      } else {
+        setSuggestionNotice(
+          `Publicada em ${res.journey.dateStr} (${numLabel} · P${res.slotIndex + 1} ${res.category})${creditNote}! O Autopiloto preencheu automaticamente as outras 6 perguntas.${warnNote}`
+        );
+      }
+      setPublishOpenId('');
+      await loadCurator();
+      onJourneyScheduled?.();
+    } catch (err) {
+      setSuggestionNotice(err.message || 'Erro ao publicar sugestão na data futura.');
     } finally {
       setSuggestionBusyId('');
     }
@@ -1029,7 +1128,12 @@ export function MoreView({
               </div>
 
               <div className="card stack-md">
-                <h2 style={{ fontSize: '1.3rem' }}>Sugestões de Perguntas da Comunidade ({curatorData.suggestions.length})</h2>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem' }}>Sugestões de Perguntas da Comunidade ({curatorData.suggestions.length})</h2>
+                  <p style={{ fontSize: '0.84rem', color: 'var(--ink-muted)', marginTop: '0.15rem' }}>
+                    Escolhe uma data futura para substituir diretamente uma pergunta existente (ou criar o dia com o Autopiloto) com crédito automático para quem sugeriu.
+                  </p>
+                </div>
                 {suggestionNotice && (
                   <div className="banner banner-blue" style={{ padding: '0.6rem 0.9rem', fontSize: '0.86rem' }}>
                     <span>{suggestionNotice}</span>
@@ -1042,24 +1146,82 @@ export function MoreView({
                     const calAnswers = Array.isArray(sg.calibratedAnswers) ? sg.calibratedAnswers : [];
                     const calLynx = calAnswers.filter((a) => Number(a.km) >= 100).length;
                     const isBusy = suggestionBusyId === sg.id;
+                    const isPublishOpen = publishOpenId === sg.id;
                     const displayPrompt = sg.calibratedPrompt || sg.prompt;
                     const displayRule = sg.calibratedRuleNote || sg.ruleNote;
+                    const creditLabel = formatSuggestionCredit(sg);
+                    const tomorrowStr = getTomorrowLisbonStr();
+                    const upcomingJourneys = curatorSchedule?.upcomingJourneys || [];
+
+                    // Build quick-pick future dates (scheduled upcoming journeys first, plus next 4 future days)
+                    const quickDates = [];
+                    const seenQuick = new Set();
+                    for (const uj of upcomingJourneys.slice(0, 5)) {
+                      if (uj.dateStr && !seenQuick.has(uj.dateStr)) {
+                        seenQuick.add(uj.dateStr);
+                        quickDates.push({
+                          dateStr: uj.dateStr,
+                          label: `${formatArchiveDatePt(uj.dateStr)} (#${String(uj.number).padStart(3, '0')})`,
+                          existing: uj,
+                        });
+                      }
+                    }
+                    for (let offset = 0; offset < 5 && quickDates.length < 5; offset++) {
+                      const d = addDaysToDateStr(tomorrowStr, offset);
+                      if (!seenQuick.has(d)) {
+                        seenQuick.add(d);
+                        quickDates.push({
+                          dateStr: d,
+                          label: `${formatArchiveDatePt(d)} (novo)`,
+                          existing: null,
+                        });
+                      }
+                    }
+
+                    const targetJourney = isPublishOpen
+                      ? upcomingJourneys.find((j) => j.dateStr === publishDate) || null
+                      : null;
+                    const replacedSlot = targetJourney?.questions?.[publishSlotIndex] || null;
+                    const targetCategoryLabel =
+                      replacedSlot?.category || CATEGORIES[publishSlotIndex] || sg.category;
 
                     return (
                       <div key={sg.id} className="card-subtle stack-sm">
                         <div className="row-between" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
-                          <span className="category-tag">{sg.category} · {sg.authorName || 'Anónimo'} {sg.district ? `(${sg.district})` : ''}</span>
+                          <span className="category-tag">
+                            {sg.category} · {sg.authorName || 'Anónimo'} {sg.district ? `(${sg.district})` : ''}
+                          </span>
                           <div className="row" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
-                            {calAnswers.length > 0 && (
+                            {sg.status === 'scheduled' && sg.scheduledDateStr && (
                               <span className="km-badge" style={{ background: 'var(--olive-soft)', color: 'var(--olive)' }}>
-                                Calibrada · {calAnswers.length} resp. · {calLynx} {calLynx === 1 ? 'Lince' : 'Linces'}
+                                Agendada · {sg.scheduledDateStr}
+                                {sg.scheduledJourneyNumber
+                                  ? ` (#${String(sg.scheduledJourneyNumber).padStart(3, '0')}${
+                                      Number.isInteger(sg.scheduledSlotIndex) ? ` · P${sg.scheduledSlotIndex + 1}` : ''
+                                    })`
+                                  : ''}
                               </span>
                             )}
-                            <span className="km-badge" style={{ background: 'var(--azulejo-soft)', color: 'var(--azulejo)' }}>{sg.status}</span>
+                            {calAnswers.length > 0 && (
+                              <span className="km-badge" style={{ background: 'var(--ochre-soft)', color: '#6b490a' }}>
+                                {calAnswers.length} resp. · {calLynx} {calLynx === 1 ? 'Lince' : 'Linces'}
+                              </span>
+                            )}
+                            <span className="km-badge" style={{ background: 'var(--azulejo-soft)', color: 'var(--azulejo)' }}>
+                              {sg.status}
+                            </span>
                           </div>
                         </div>
+
                         <strong>{displayPrompt}</strong>
                         {displayRule && <div style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>{displayRule}</div>}
+                        {creditLabel && (
+                          <span className="author-credit-chip">
+                            <Lightbulb size={13} />
+                            Pergunta sugerida por {creditLabel}
+                          </span>
+                        )}
+
                         {calAnswers.length > 0 ? (
                           <details style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>
                             <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--ink-muted)' }}>
@@ -1078,18 +1240,38 @@ export function MoreView({
                             <div style={{ fontSize: '0.82rem', color: 'var(--ink-soft)' }}>Exemplos: {sg.exampleAnswers}</div>
                           )
                         )}
+
                         <div className="row" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+                          {sg.status !== 'rejected' && (
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${sg.status === 'scheduled' ? 'btn-secondary' : 'btn-primary'}`}
+                              disabled={isBusy}
+                              onClick={() => openPublishDrawer(sg)}
+                            >
+                              <Calendar size={14} />
+                              {isPublishOpen
+                                ? 'Fechar publicação'
+                                : sg.status === 'scheduled'
+                                  ? 'Alterar data futura'
+                                  : sg.status === 'pending'
+                                    ? 'Aprovar e publicar em data futura'
+                                    : 'Publicar numa data futura'}
+                            </button>
+                          )}
                           {sg.status === 'pending' && (
                             <>
                               <button
-                                className="btn btn-primary btn-sm"
+                                type="button"
+                                className="btn btn-secondary btn-sm"
                                 disabled={isBusy}
                                 onClick={() => handleSuggestionStatus(sg.id, 'approved')}
                               >
                                 <Sparkles size={14} />
-                                {isBusy ? 'A aprovar e calibrar…' : 'Aprovar e calibrar'}
+                                {isBusy ? 'A calibrar…' : 'Só aprovar e calibrar'}
                               </button>
                               <button
+                                type="button"
                                 className="btn btn-secondary btn-sm"
                                 disabled={isBusy}
                                 onClick={() => handleSuggestionStatus(sg.id, 'rejected')}
@@ -1098,18 +1280,9 @@ export function MoreView({
                               </button>
                             </>
                           )}
-                          <button
-                            className="btn btn-terracotta btn-sm"
-                            disabled={isBusy}
-                            onClick={() => {
-                              setImportedSuggestion(sg);
-                              setCuratorSubtab('scheduler');
-                            }}
-                          >
-                            <Calendar size={14} /> Promover para Agenda (+ crédito)
-                          </button>
                           {sg.status !== 'rejected' && (
                             <button
+                              type="button"
                               className="btn btn-secondary btn-sm"
                               disabled={isBusy}
                               onClick={() => handleCalibrateSuggestion(sg.id)}
@@ -1118,7 +1291,152 @@ export function MoreView({
                               {isBusy ? 'A calibrar…' : calAnswers.length > 0 ? 'Recalibrar IA' : 'Calibrar IA'}
                             </button>
                           )}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setImportedSuggestion(sg);
+                              setCuratorSubtab('scheduler');
+                            }}
+                            title="Abrir no editor completo de 7 perguntas"
+                          >
+                            Editar no Agendador
+                          </button>
                         </div>
+
+                        {isPublishOpen && (
+                          <div
+                            className="stack-sm"
+                            style={{
+                              marginTop: '0.45rem',
+                              padding: '0.85rem',
+                              borderRadius: '12px',
+                              border: '1px solid rgba(31, 95, 139, 0.25)',
+                              background: 'var(--bg-card)',
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+                              Publicar numa data futura (substitui 1 pergunta)
+                            </div>
+
+                            {quickDates.length > 0 && (
+                              <div className="row" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+                                {quickDates.map((qd) => (
+                                  <button
+                                    key={qd.dateStr}
+                                    type="button"
+                                    className={`subtab ${publishDate === qd.dateStr ? 'active' : ''}`}
+                                    style={{ fontSize: '0.78rem', padding: '0.25rem 0.6rem' }}
+                                    onClick={() => {
+                                      setPublishDate(qd.dateStr);
+                                      setPublishSlotIndex(getDefaultSlotForSuggestion(sg, qd.dateStr));
+                                    }}
+                                  >
+                                    {qd.label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="grid-2">
+                              <label className="stack-sm">
+                                <span style={{ fontWeight: 600, fontSize: '0.82rem' }}>Data futura (hora de Lisboa)</span>
+                                <input
+                                  type="date"
+                                  className="input"
+                                  min={tomorrowStr}
+                                  value={publishDate}
+                                  onChange={(e) => {
+                                    const nextD = e.target.value;
+                                    setPublishDate(nextD);
+                                    setPublishSlotIndex(getDefaultSlotForSuggestion(sg, nextD));
+                                  }}
+                                />
+                              </label>
+                              <label className="stack-sm">
+                                <span style={{ fontWeight: 600, fontSize: '0.82rem' }}>Crédito exibido aos jogadores</span>
+                                <input
+                                  className="input"
+                                  placeholder="Ex: João · Coimbra"
+                                  value={publishCredit}
+                                  onChange={(e) => setPublishCredit(e.target.value)}
+                                  maxLength={80}
+                                />
+                              </label>
+                            </div>
+
+                            {targetJourney ? (
+                              <label className="stack-sm">
+                                <span style={{ fontWeight: 600, fontSize: '0.82rem' }}>
+                                  Pergunta a substituir na Jornada #{String(targetJourney.number).padStart(3, '0')} ({targetJourney.dateStr})
+                                </span>
+                                <select
+                                  className="select"
+                                  value={publishSlotIndex}
+                                  onChange={(e) => setPublishSlotIndex(Number(e.target.value))}
+                                >
+                                  {(targetJourney.questions || []).map((jq, idx) => (
+                                    <option key={idx} value={idx}>
+                                      P{idx + 1} · {jq.category} — {jq.prompt}
+                                      {jq.suggestedBy ? ` [Crédito: ${jq.suggestedBy}]` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                                {replacedSlot && (
+                                  <div style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+                                    Vai substituir <strong>P{publishSlotIndex + 1} ({replacedSlot.category})</strong>: "{replacedSlot.prompt}"
+                                    {replacedSlot.suggestedBy && (
+                                      <span style={{ color: 'var(--terracotta)', fontWeight: 600 }}>
+                                        {' '}· Atenção: esta pergunta já tem crédito de {replacedSlot.suggestedBy}.
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </label>
+                            ) : (
+                              <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                                Ainda não existe jornada agendada para <strong>{publishDate || 'esta data'}</strong>. Ao publicar, o Autopiloto cria automaticamente as outras 6 perguntas auditadas e coloca esta em <strong>P{publishSlotIndex + 1} ({targetCategoryLabel})</strong>.
+                              </div>
+                            )}
+
+                            {publishCredit.trim() && (
+                              <div style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                <span>Pré-visualização no jogo:</span>
+                                <span className="author-credit-chip">
+                                  <Lightbulb size={13} />
+                                  Pergunta sugerida por {publishCredit.trim()}
+                                </span>
+                              </div>
+                            )}
+
+                            <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-terracotta btn-sm"
+                                disabled={isBusy || !publishDate || publishDate < tomorrowStr}
+                                onClick={() => handlePublishSuggestion(sg)}
+                              >
+                                <CheckCircle2 size={15} />
+                                {isBusy
+                                  ? calAnswers.length < 5
+                                    ? 'A calibrar IA e publicar…'
+                                    : 'A publicar…'
+                                  : targetJourney
+                                    ? `Substituir em ${publishDate} (#${String(targetJourney.number).padStart(3, '0')})`
+                                    : `Publicar em ${publishDate} (com Autopiloto)`}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={isBusy}
+                                onClick={() => setPublishOpenId('')}
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })

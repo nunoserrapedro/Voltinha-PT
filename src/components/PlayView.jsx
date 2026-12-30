@@ -4,6 +4,7 @@ import {
   Clock,
   Compass,
   Flag,
+  Lightbulb,
   RotateCcw,
   Search,
   Sparkles,
@@ -1040,6 +1041,7 @@ export default function PlayView({
           <p className="question-rule">{currentQuestion.ruleNote}</p>
           {currentQuestion.suggestedBy && (
             <span className="author-credit-chip">
+              <Lightbulb size={13} />
               Pergunta sugerida por {currentQuestion.suggestedBy}
             </span>
           )}
@@ -1750,6 +1752,12 @@ export default function PlayView({
                         : `Top ${filtered.length} destaques`}
                     </span>
                   </div>
+                  {q.suggestedBy && (
+                    <span className="author-credit-chip">
+                      <Lightbulb size={13} />
+                      Pergunta sugerida por {q.suggestedBy}
+                    </span>
+                  )}
 
                   <div className="explorer-tiers-list">
                     {tiers.map((tier) => (

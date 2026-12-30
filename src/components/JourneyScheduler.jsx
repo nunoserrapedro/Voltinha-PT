@@ -4,14 +4,16 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Lightbulb,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { CATEGORIES } from '../data/categories.js';
 import { ROUTE_LIST } from '../data/routes.js';
-import { TOPIC_TAGS, TOPIC_TAG_MAP, getSuggestedRouteForDate, inferTopicTag } from '../engine/scheduler.js';
+import { TOPIC_TAGS, TOPIC_TAG_MAP, addDaysToDateStr, getSuggestedRouteForDate, inferTopicTag } from '../engine/scheduler.js';
 import { apiFetch } from '../firebase.js';
 
 function createEmptyQuestions() {
@@ -114,6 +116,7 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
   const [validation, setValidation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [fillingAutopilot, setFillingAutopilot] = useState(false);
+  const [replacingIdx, setReplacingIdx] = useState(-1);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -344,6 +347,58 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
     }
   }
 
+  async function handleReplaceSingleQuestion(idx) {
+    const q = questions[idx];
+    if (!q) return;
+    const answers = parseAnswersRaw(q.answersRaw);
+    if (q.prompt.trim().length < 6) {
+      setErrorMsg(`Pergunta ${idx + 1}: escreve um enunciado com pelo menos 6 caracteres.`);
+      return;
+    }
+    if (answers.length < 5) {
+      setErrorMsg(`Pergunta ${idx + 1}: precisa de pelo menos 5 respostas calibradas (tem ${answers.length}).`);
+      return;
+    }
+    setReplacingIdx(idx);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const res = await apiFetch('/api/curator/journeys/replace-question', {
+        method: 'POST',
+        body: JSON.stringify({
+          dateStr,
+          slotIndex: idx,
+          category: q.category,
+          topicTag: q.topicTag,
+          prompt: q.prompt.trim(),
+          ruleNote: q.ruleNote.trim(),
+          suggestedBy: (q.suggestedBy || '').trim(),
+          sourceSuggestionId: q.sourceSuggestionId || '',
+          isPerson: q.isPerson,
+          answers,
+          cooldownDays,
+        }),
+      });
+      const numLabel = `#${String(res.journey?.number || 0).padStart(3, '0')}`;
+      const creditNote = res.suggestedBy ? ` com crédito "${res.suggestedBy}"` : '';
+      if (res.action === 'replaced') {
+        setStatusMsg(
+          `Pergunta P${res.slotIndex + 1} (${res.category}) atualizada na Jornada ${numLabel} (${res.journey.dateStr})${creditNote}! Substituiu: "${res.replacedPrompt}".`
+        );
+      } else {
+        setStatusMsg(
+          `Pergunta P${res.slotIndex + 1} (${res.category}) publicada na nova Jornada ${numLabel} (${res.journey.dateStr})${creditNote}! O Autopiloto preencheu as outras 6 perguntas.`
+        );
+      }
+      await loadSchedule(dateStr, cooldownDays);
+      onJourneyScheduled?.();
+    } catch (err) {
+      setErrorMsg(err.message || 'Erro ao substituir pergunta na data futura.');
+    } finally {
+      setReplacingIdx(-1);
+    }
+  }
+
   async function handleDeleteUpcoming(id) {
     if (!window.confirm(`Remover a jornada futura #${id}?`)) return;
     try {
@@ -356,6 +411,8 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
 
   const cooldownMap = schedule?.cooldownMap || {};
   const cooldownEntries = Object.values(cooldownMap).sort((a, b) => a.daysApart - b.daysApart);
+  const tomorrowLisbonStr = schedule?.todayLisbonStr ? addDaysToDateStr(schedule.todayLisbonStr, 1) : '';
+  const existingUpcomingForDate = (schedule?.upcomingJourneys || []).find((j) => j.dateStr === dateStr) || null;
 
   return (
     <div className="stack-md">
@@ -402,30 +459,71 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
                 Ainda não há jornadas futuras agendadas. Usa o agendador abaixo para preparar amanhã ({schedule?.nextAvailableDate})!
               </div>
             ) : (
-              schedule.upcomingJourneys.map((j) => (
-                <div key={j.id} className="card-subtle row-between">
-                  <div>
-                    <span className="km-badge" style={{ background: 'var(--ochre-soft)', color: '#7c550b', marginRight: '0.5rem' }}>
-                      Agendada
-                    </span>
-                    <strong>
-                      #{String(j.number).padStart(3, '0')} · {j.dateStr}
-                    </strong>{' '}
-                    — {j.theme} ({j.routeName})
-                    <div style={{ fontSize: '0.78rem', color: 'var(--ink-soft)', marginTop: '0.2rem' }}>
-                      Temas: {j.questions.map((q) => TOPIC_TAG_MAP[q.topicTag]?.label || q.topicTag).join(' · ')}
+              schedule.upcomingJourneys.map((j) => {
+                const communityCount = (j.questions || []).filter((jq) => jq.suggestedBy).length;
+                return (
+                  <div key={j.id} className="card-subtle stack-sm">
+                    <div className="row-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <span className="km-badge" style={{ background: 'var(--ochre-soft)', color: '#7c550b', marginRight: '0.5rem' }}>
+                          Agendada
+                        </span>
+                        {communityCount > 0 && (
+                          <span className="km-badge" style={{ background: 'var(--olive-soft)', color: 'var(--olive)', marginRight: '0.5rem' }}>
+                            {communityCount} da comunidade
+                          </span>
+                        )}
+                        <strong>
+                          #{String(j.number).padStart(3, '0')} · {j.dateStr}
+                        </strong>{' '}
+                        — {j.theme} ({j.routeName})
+                        <div style={{ fontSize: '0.78rem', color: 'var(--ink-soft)', marginTop: '0.2rem' }}>
+                          Temas: {j.questions.map((q) => TOPIC_TAG_MAP[q.topicTag]?.label || q.topicTag).join(' · ')}
+                        </div>
+                      </div>
+                      <div className="row" style={{ gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleDateChange(j.dateStr)}
+                          title="Selecionar esta data para substituir uma pergunta"
+                        >
+                          <Calendar size={14} /> Usar data
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleDeleteUpcoming(j.id)}
+                          title="Remover rascunho futuro"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
+                    <details style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                        Ver as {j.questions.length} perguntas agendadas
+                      </summary>
+                      <div className="stack-sm" style={{ marginTop: '0.45rem' }}>
+                        {j.questions.map((jq) => (
+                          <div key={jq.index} style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', paddingLeft: '0.4rem', borderLeft: '2px solid var(--border)' }}>
+                            <div>
+                              <strong>P{jq.index + 1} · {jq.category}:</strong> {jq.prompt}{' '}
+                              <span style={{ color: 'var(--ink-soft)' }}>({jq.answerCount} resp.)</span>
+                            </div>
+                            {jq.suggestedBy && (
+                              <span className="author-credit-chip" style={{ fontSize: '0.74rem', padding: '0.15rem 0.55rem' }}>
+                                <Lightbulb size={12} />
+                                Pergunta sugerida por {jq.suggestedBy}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => handleDeleteUpcoming(j.id)}
-                    title="Remover rascunho futuro"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         )}
@@ -502,6 +600,7 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
             <input
               type="date"
               className="input"
+              min={tomorrowLisbonStr || undefined}
               value={dateStr}
               onChange={(e) => handleDateChange(e.target.value)}
               required
@@ -529,6 +628,16 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
           </label>
         </div>
 
+        {existingUpcomingForDate && (
+          <div className="banner banner-blue" style={{ padding: '0.6rem 0.9rem', fontSize: '0.84rem' }}>
+            <span>
+              Já existe a <strong>Jornada #{String(existingUpcomingForDate.number).padStart(3, '0')}</strong> agendada para{' '}
+              <strong>{existingUpcomingForDate.dateStr}</strong>. Usa o botão{' '}
+              <strong>"Substituir só P…"</strong> em qualquer pergunta preenchida abaixo para atualizar apenas essa categoria sem recriar as 7!
+            </span>
+          </div>
+        )}
+
         <div className="stack-sm">
           {questions.map((q, idx) => {
             const catTags = TOPIC_TAGS.filter((t) => t.category === q.category);
@@ -536,6 +645,12 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
             const parsedList = parseAnswersRaw(q.answersRaw);
             const parsedCount = parsedList.length;
             const lynxCount = parsedList.filter((a) => a.km >= 100).length;
+            const existingSlotQ = existingUpcomingForDate?.questions?.[idx] || null;
+            const canQuickReplace =
+              q.prompt.trim().length >= 6 &&
+              parsedCount >= 5 &&
+              Boolean(dateStr) &&
+              (!tomorrowLisbonStr || dateStr >= tomorrowLisbonStr);
 
             return (
               <div key={q.category} className="card-subtle stack-sm">
@@ -609,14 +724,36 @@ export default function JourneyScheduler({ importedSuggestion, onClearImport, on
                   />
                 </div>
 
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
-                  <input
-                    type="checkbox"
-                    checked={q.isPerson}
-                    onChange={(e) => updateQuestion(idx, { isPerson: e.target.checked })}
-                  />
-                  Nomes de pessoas (apelido único conta)
-                </label>
+                <div className="row-between" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                    <input
+                      type="checkbox"
+                      checked={q.isPerson}
+                      onChange={(e) => updateQuestion(idx, { isPerson: e.target.checked })}
+                    />
+                    Nomes de pessoas (apelido único conta)
+                  </label>
+                  {canQuickReplace && (
+                    <button
+                      type="button"
+                      className="btn btn-terracotta btn-sm"
+                      disabled={busy || replacingIdx >= 0}
+                      onClick={() => handleReplaceSingleQuestion(idx)}
+                      title={
+                        existingSlotQ
+                          ? `Substituir "${existingSlotQ.prompt}" em ${dateStr}`
+                          : `Publicar esta pergunta em ${dateStr} e deixar o Autopiloto preencher as outras 6`
+                      }
+                    >
+                      <RefreshCw size={14} />
+                      {replacingIdx === idx
+                        ? 'A atualizar…'
+                        : existingUpcomingForDate
+                          ? `Substituir só P${idx + 1} em ${dateStr}`
+                          : `Publicar só P${idx + 1} em ${dateStr} (Autopiloto)`}
+                    </button>
+                  )}
+                </div>
 
                 <textarea
                   className="textarea"
