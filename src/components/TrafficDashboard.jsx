@@ -574,53 +574,79 @@ export default function TrafficDashboard({ appConfig = {}, onConfigSaved }) {
                   gridTemplateColumns: `repeat(${Math.max(1, activeSeries.length)}, minmax(0, 1fr))`,
                 }}
               >
-                {activeSeries.map((b, i) => {
-                  const val = getMetricVal(b);
-                  const isFuture = Boolean(b?.isFuture);
-                  const isCurrent = Boolean(b?.isCurrent);
-                  const pct = isFuture
-                    ? 3
-                    : Math.max(val > 0 ? 10 : 3, Math.round((val / maxChartVal) * 76));
-                  const showLabel =
-                    chartPeriod === 'weekly' ||
-                    (chartPeriod === 'hourly' &&
-                      (typeof b?.startHour === 'number'
-                        ? b.startHour % 6 === 0
-                        : i % 2 === 0 || i === activeSeries.length - 1)) ||
-                    (chartPeriod === 'daily' && (i % 2 === 0 || i === activeSeries.length - 1));
-                  const isDayDivider = chartPeriod === 'hourly' && b?.isDayStart && i > 0;
-                  const canCompareSlot = chartPeriod === 'hourly' && typeof b?.startHour === 'number';
-                  const isSelectedSlot = canCompareSlot && selectedSlotHour === b.startHour;
-                  const isDimmed = canCompareSlot && selectedSlotHour !== null && selectedSlotHour !== b.startHour;
-                  return (
-                    <div
-                      key={b?.key || i}
-                      className={`traffic-bar-col ${isDayDivider ? 'is-day-divider' : ''} ${isFuture ? 'is-future' : ''} ${isCurrent ? 'is-current' : ''} ${canCompareSlot ? 'is-clickable' : ''} ${isSelectedSlot ? 'is-selected-slot' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
-                      onClick={
-                        canCompareSlot
-                          ? () => setSelectedSlotHour((prev) => (prev === b.startHour ? null : b.startHour))
-                          : undefined
-                      }
-                      title={
-                        isFuture
-                          ? `${b.rangeLabel || b.label} (ainda por decorrer)`
-                          : `${b.rangeLabel || b.label}${isCurrent ? ' · em curso' : ''}: ${b.visitors} DAU · ${b.completed} concluídos (Clássico ${b.classicCompleted} / Júnior ${b.sub15Completed}) · ${b.whatsappShares} partilhas`
-                      }
-                    >
-                      <span className="traffic-bar-val">{!isFuture && val > 0 ? val : ''}</span>
+                {(() => {
+                  const DEDUP_START_DATE = '2026-12-30';
+                  const PRE_DEDUP_RATIO = 1.51;
+                  const isDailyDau = chartPeriod === 'daily' && chartMetric === 'visitors';
+                  const getDisplayVal = (b) => {
+                    const raw = getMetricVal(b);
+                    if (isDailyDau && b?.dateStr && b.dateStr < DEDUP_START_DATE && raw > 0) {
+                      return Math.round(raw / PRE_DEDUP_RATIO);
+                    }
+                    return raw;
+                  };
+                  const effMax = Math.max(1, ...activeSeries.map(getDisplayVal));
+                  return activeSeries.map((b, i) => {
+                    const rawVal = getMetricVal(b);
+                    const val = getDisplayVal(b);
+                    const isEstimated = isDailyDau && Boolean(b?.dateStr && b.dateStr < DEDUP_START_DATE && rawVal > 0);
+                    const isDedupBoundary = isDailyDau && b?.dateStr === DEDUP_START_DATE && i > 0;
+                    const isFuture = Boolean(b?.isFuture);
+                    const isCurrent = Boolean(b?.isCurrent);
+                    const pct = isFuture
+                      ? 3
+                      : Math.max(val > 0 ? 10 : 3, Math.round((val / effMax) * 76));
+                    const showLabel =
+                      chartPeriod === 'weekly' ||
+                      (chartPeriod === 'hourly' &&
+                        (typeof b?.startHour === 'number'
+                          ? b.startHour % 6 === 0
+                          : i % 2 === 0 || i === activeSeries.length - 1)) ||
+                      (chartPeriod === 'daily' && (i % 2 === 0 || i === activeSeries.length - 1));
+                    const isDayDivider = (chartPeriod === 'hourly' && b?.isDayStart && i > 0) || isDedupBoundary;
+                    const canCompareSlot = chartPeriod === 'hourly' && typeof b?.startHour === 'number';
+                    const isSelectedSlot = canCompareSlot && selectedSlotHour === b.startHour;
+                    const isDimmed = canCompareSlot && selectedSlotHour !== null && selectedSlotHour !== b.startHour;
+                    return (
                       <div
-                        className="traffic-bar-fill"
-                        style={{
-                          height: `${pct}%`,
-                          background: chartColor,
-                          maxWidth: chartPeriod === 'weekly' ? '44px' : chartPeriod === 'hourly' ? '14px' : '20px',
-                        }}
-                      />
-                      <span className="traffic-bar-label">{showLabel ? b.label : ''}</span>
-                    </div>
-                  );
-                })}
+                        key={b?.key || i}
+                        className={`traffic-bar-col ${isDayDivider ? 'is-day-divider' : ''} ${isFuture ? 'is-future' : ''} ${isEstimated ? 'is-estimated' : ''} ${isCurrent ? 'is-current' : ''} ${canCompareSlot ? 'is-clickable' : ''} ${isSelectedSlot ? 'is-selected-slot' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                        onClick={
+                          canCompareSlot
+                            ? () => setSelectedSlotHour((prev) => (prev === b.startHour ? null : b.startHour))
+                            : undefined
+                        }
+                        title={
+                          isFuture
+                            ? `${b.rangeLabel || b.label} (ainda por decorrer)`
+                            : isEstimated
+                              ? `${b.label}: ~${val} DAU est. (${rawVal} sessões ÷ ${PRE_DEDUP_RATIO}) · ${b.completed} concluídos · ${b.whatsappShares} partilhas`
+                              : `${b.rangeLabel || b.label}${isCurrent ? ' · em curso' : ''}: ${b.visitors} DAU · ${b.completed} concluídos (Clássico ${b.classicCompleted} / Júnior ${b.sub15Completed}) · ${b.whatsappShares} partilhas`
+                        }
+                      >
+                        <span className="traffic-bar-val">
+                          {!isFuture && val > 0 ? (isEstimated ? `~${val}` : val) : ''}
+                        </span>
+                        <div
+                          className="traffic-bar-fill"
+                          style={{
+                            height: `${pct}%`,
+                            background: chartColor,
+                            maxWidth: chartPeriod === 'weekly' ? '44px' : chartPeriod === 'hourly' ? '14px' : '20px',
+                          }}
+                        />
+                        <span className="traffic-bar-label">{showLabel ? b.label : ''}</span>
+                      </div>
+                    );
+                  });
+                })()}
               </div>
+
+              {chartPeriod === 'daily' && chartMetric === 'visitors' && (
+                <div style={{ fontSize: '0.72rem', color: 'var(--ink-soft)', textAlign: 'center' }}>
+                  Barras até 29/12 normalizadas (<code>÷1,51</code>) para comparação direta · <strong>30/12+</strong> = DAU único real
+                </div>
+              )}
 
               {chartPeriod === 'hourly' && activeSeries.length === 24 && (() => {
                 const currentBucket = activeSeries.find((x) => x?.isCurrent);

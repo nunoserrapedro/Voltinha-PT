@@ -2769,6 +2769,14 @@ body {
   opacity: 0.2;
 }
 
+.traffic-bar-col.is-estimated .traffic-bar-fill {
+  opacity: 0.52;
+}
+
+.traffic-bar-col.is-estimated .traffic-bar-val {
+  opacity: 0.8;
+}
+
 .traffic-bar-col.is-dimmed .traffic-bar-fill {
   opacity: 0.42;
 }
