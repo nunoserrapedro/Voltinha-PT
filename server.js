@@ -5964,8 +5964,15 @@ async function purgeAndExcludeTelemetrySession(sid) {
   return { purgedSessions, purgedEvents };
 }
 
+const TELEMETRY_BOT_UA_RE =
+  /bot|crawl|spider|slurp|bytespider|facebookexternalhit|linkedinbot|whatsapp|telegrambot|slackbot|discordbot|twitterbot|applebot|googlebot|bingbot|yandex|baidu|duckduckbot|ahrefs|semrush|mj12bot|dotbot|petalbot|gptbot|claudebot|anthropic|oai-searchbot|perplexity|headlesschrome|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot|puppeteer|playwright|selenium|phantomjs|curl\/|wget\/|python-requests|go-http-client|node-fetch|axios\//i;
+
 app.post('/api/telemetry/ping', optionalAuth, async (req, res) => {
   try {
+    const reqUa = String(req.get('user-agent') || '');
+    if (!reqUa || TELEMETRY_BOT_UA_RE.test(reqUa)) {
+      return res.json({ ok: true, ignored: true });
+    }
     const rawSid = String(req.body?.sessionId || '').trim();
     if (!/^[a-zA-Z0-9_-]{8,64}$/.test(rawSid)) {
       return res.status(400).json({ error: 'Invalid sessionId' });
