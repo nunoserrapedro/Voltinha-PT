@@ -1,6 +1,10 @@
 import { normalizePt } from './matcher.js';
 
-export const DEFAULT_COOLDOWN_DAYS = 14;
+export const DEFAULT_COOLDOWN_DAYS = 60;
+export const PROMPT_REUSE_COOLDOWN_DAYS = 180;
+export const SUPER_FAMILY_COOLDOWN_DAYS = 30;
+export const FUZZY_SIMILARITY_COOLDOWN_DAYS = 120;
+export const FUZZY_SIMILARITY_THRESHOLD = 0.45;
 
 export const TOPIC_TAGS = [
   // Vida Portuguesa
@@ -141,9 +145,169 @@ export const TOPIC_TAGS = [
   { id: 'musica:salas-teatros', category: 'Música & Entretenimento', label: 'Salas de Espetáculos & Teatros' },
   { id: 'desporto:modalidades-desportivas', category: 'Desporto', label: 'Modalidades Desportivas' },
   { id: 'cultura:museus', category: 'Cultura & Língua', label: 'Museus de Portugal' },
+  // Novelty Reserve Bank tags
+  { id: 'vida:conservas-mercearia', category: 'Vida Portuguesa', label: 'Conservas & Mercearia PT' },
+  { id: 'vida:pao-padaria', category: 'Vida Portuguesa', label: 'Pão Tradicional Português' },
+  { id: 'vida:centros-comerciais-ruas', category: 'Vida Portuguesa', label: 'Centros & Ruas Comerciais' },
+  { id: 'vida:feiras-mercados', category: 'Vida Portuguesa', label: 'Feiras & Mercados Municipais' },
+  { id: 'vida:cafes-pastelarias', category: 'Vida Portuguesa', label: 'Cafés Históricos & Pastelarias' },
+  { id: 'vida:livrarias-hoteis', category: 'Vida Portuguesa', label: 'Livrarias, Hotéis & Pousadas' },
+  { id: 'geografia:concelhos-centro', category: 'Geografia', label: 'Concelhos do Centro' },
+  { id: 'geografia:concelhos-tras-os-montes', category: 'Geografia', label: 'Concelhos de Trás-os-Montes' },
+  { id: 'geografia:estacoes-comboio', category: 'Geografia', label: 'Estações & Linhas de Comboio' },
+  { id: 'geografia:miradouros', category: 'Geografia', label: 'Miradouros de Portugal' },
+  { id: 'geografia:fronteira-raia', category: 'Geografia', label: 'Vilas & Cidades Raianas' },
+  { id: 'musica:compositor-maestro', category: 'Música & Entretenimento', label: 'Compositores & Maestros' },
+  { id: 'musica:personagens-tv-humor', category: 'Música & Entretenimento', label: 'Personagens Míticas da TV PT' },
+  { id: 'musica:podcasts-youtubers', category: 'Música & Entretenimento', label: 'Podcasts & Criadores PT' },
+  { id: 'musica:cantautores-intervencao', category: 'Música & Entretenimento', label: 'Cantautores & Música de Intervenção' },
+  { id: 'musica:bandas-internacionais-pt', category: 'Música & Entretenimento', label: 'Grandes Concertos Internacionais em PT' },
+  { id: 'musica:albuns-portugueses', category: 'Música & Entretenimento', label: 'Álbuns Históricos da Música PT' },
+  { id: 'historia:fortes-fortalezas', category: 'História', label: 'Fortes & Fortalezas Costeiras' },
+  { id: 'historia:mulheres-historia', category: 'História', label: 'Mulheres na História de Portugal' },
+  { id: 'historia:ruinas-romanas', category: 'História', label: 'Arqueologia & Ruínas Romanas' },
+  { id: 'historia:aquedutos-fontes', category: 'História', label: 'Aquedutos, Torres & Pelourinhos' },
+  { id: 'historia:cidades-coloniais-mundo', category: 'História', label: 'Cidades Marcadas por Portugal no Mundo' },
+  { id: 'desporto:guarda-redes-pt', category: 'Desporto', label: 'Guarda-Redes Portugueses' },
+  { id: 'desporto:estrangeiros-primeira-liga', category: 'Desporto', label: 'Estrangeiros na Primeira Liga' },
+  { id: 'desporto:estrelas-femininas-pt', category: 'Desporto', label: 'Mulheres no Desporto Português' },
+  { id: 'desporto:outras-estrelas-pt', category: 'Desporto', label: 'Estrelas PT Fora do Futebol' },
+  { id: 'desporto:trilhos-passadicos', category: 'Desporto', label: 'Passadiços & Grandes Rotas' },
+  { id: 'desporto:estadios-mundo', category: 'Desporto', label: 'Estádios Míticos do Mundo' },
+  { id: 'cultura:arquitetura-patrimonio', category: 'Cultura & Língua', label: 'Arquitetura & Património Edificado' },
+  { id: 'cultura:personagens-literatura', category: 'Cultura & Língua', label: 'Personagens da Literatura PT' },
+  { id: 'cultura:palavras-estrangeiras', category: 'Cultura & Língua', label: 'Palavras de Origem Estrangeira' },
+  { id: 'cultura:lendas-folclore', category: 'Cultura & Língua', label: 'Lendas & Folclore Português' },
+  { id: 'cultura:pintores-escultores', category: 'Cultura & Língua', label: 'Pintores, Escultores & Fotógrafos PT' },
+  { id: 'cultura:bd-livros-infantis', category: 'Cultura & Língua', label: 'BD & Livros Infantis Míticos' },
+  { id: 'geral:aves-portugal', category: 'Cultura Geral', label: 'Aves de Portugal' },
+  { id: 'geral:flores-ervas', category: 'Cultura Geral', label: 'Flores & Ervas Aromáticas' },
+  { id: 'geral:profissoes-tradicionais', category: 'Cultura Geral', label: 'Ofícios & Profissões Tradicionais' },
+  { id: 'geral:paises-europa', category: 'Cultura Geral', label: 'Países da Europa' },
 ];
 
 export const TOPIC_TAG_MAP = Object.fromEntries(TOPIC_TAGS.map((t) => [t.id, t]));
+
+/**
+ * Canonical super-families grouping semantically overlapping tags across Classic,
+ * Launch Week, Special packs (`praias:*`, `vinhos:*`, `natal:*`), and Novelty Bank
+ * so prefix mismatches can NEVER bypass anti-repetition cooldowns.
+ */
+export const TOPIC_FAMILIES = {
+  // Beaches & summer coast
+  'geografia:praias': 'family:praias',
+  'praias:algarve': 'family:praias',
+  'praias:surf': 'family:praias',
+  'praias:costa': 'family:praias',
+  'praias:fluviais': 'family:praias',
+  'praias:ilhas': 'family:praias',
+  'praias:sabores': 'family:praias',
+  'praias:cultura': 'family:praias',
+  'desporto:surf-motores': 'family:praias',
+  // Wine & spirits
+  'cultura:vinhos': 'family:vinhos',
+  'cultura:castas-vinho': 'family:vinhos',
+  'vinhos:regioes': 'family:vinhos',
+  'vinhos:licores': 'family:vinhos',
+  'vida:bebidas': 'family:vinhos',
+  // Sweets & pastry
+  'vida:doces': 'family:doces',
+  'vinhos:conventuais': 'family:doces',
+  'natal:doces': 'family:doces',
+  // Cheeses & cured meats
+  'cultura:queijos': 'family:queijos-enchidos',
+  'vinhos:queijos': 'family:queijos-enchidos',
+  'cultura:enchidos': 'family:queijos-enchidos',
+  'vinhos:enchidos': 'family:queijos-enchidos',
+  // Savoury food, soups & petiscos
+  'geral:gastronomia': 'family:gastronomia',
+  'vida:sopas': 'family:gastronomia',
+  'vida:petiscos-tasca': 'family:gastronomia',
+  'vinhos:petiscos': 'family:gastronomia',
+  'natal:ceia': 'family:gastronomia',
+  'geral:peixes': 'family:gastronomia',
+  // Rivers, lakes & dams
+  'geografia:rios': 'family:aguas',
+  'geral:rios': 'family:aguas',
+  'geografia:lagoas-barragens': 'family:aguas',
+  // Mountains & winter retreats
+  'geografia:serras': 'family:montanha',
+  'geral:serras': 'family:montanha',
+  'geografia:beira-interior': 'family:montanha',
+  'geografia:inverno-termas': 'family:montanha',
+  // Municipalities / Concelhos
+  'geografia:concelhos': 'family:concelhos',
+  'geografia:concelhos-lisboa': 'family:concelhos',
+  'geografia:concelhos-minho': 'family:concelhos',
+  'geografia:concelhos-alentejo': 'family:concelhos',
+  'geografia:concelhos-centro': 'family:concelhos',
+  'geografia:concelhos-tras-os-montes': 'family:concelhos',
+  // Football players & clubs
+  'desporto:jogadores': 'family:futebol-jogadores',
+  'desporto:selecao': 'family:futebol-jogadores',
+  'desporto:selecao-estrelas': 'family:futebol-jogadores',
+  'desporto:lendas-retiradas': 'family:futebol-jogadores',
+  'desporto:guarda-redes-pt': 'family:futebol-jogadores',
+  'desporto:estrangeiros-primeira-liga': 'family:futebol-jogadores',
+  'desporto:clubes': 'family:futebol-clubes',
+  'desporto:clubes-estrangeiros-pt': 'family:futebol-clubes',
+  'desporto:estadios': 'family:estadios',
+  'desporto:estadios-mundo': 'family:estadios',
+  // Non-football athletes & disciplines
+  'desporto:modalidades': 'family:desporto-atletas',
+  'desporto:olimpicos': 'family:desporto-atletas',
+  'desporto:outras-estrelas-pt': 'family:desporto-atletas',
+  // Castles, forts & monuments
+  'geral:castelos': 'family:patrimonio-militar',
+  'historia:fortes-fortalezas': 'family:patrimonio-militar',
+  'historia:monumentos': 'family:patrimonio',
+  'historia:unesco': 'family:patrimonio',
+  'historia:santuarios-catedrais': 'family:patrimonio',
+  'historia:palacios-jardins': 'family:patrimonio',
+  // Literature & writers
+  'cultura:escritores': 'family:literatura',
+  'cultura:obras-literarias': 'family:literatura',
+  'cultura:personagens-literatura': 'family:literatura',
+  // Portuguese language & idioms
+  'cultura:palavras': 'family:lingua',
+  'cultura:palavras-unicas': 'family:lingua',
+  'cultura:palavras-estrangeiras': 'family:lingua',
+  'cultura:proverbios': 'family:lingua',
+  'cultura:expressoes-idiomaticas': 'family:lingua',
+  // Festivals & holidays
+  'cultura:festas': 'family:festas',
+  'vida:natal': 'family:natal',
+  'natal:filmes': 'family:natal',
+  'natal:musicas': 'family:natal',
+  'natal:simbolos': 'family:natal',
+  'natal:bebidas-frutos': 'family:natal',
+  'natal:tradicoes': 'family:natal',
+  'vida:passagem-ano': 'family:ano-novo',
+  'vida:ano-novo': 'family:ano-novo',
+  // Transport & rail
+  'vida:transportes': 'family:transportes',
+  'geografia:estacoes-metro': 'family:transportes',
+  'geografia:estacoes-comboio': 'family:transportes',
+  // Coffee & historic cafes
+  'vida:cafe': 'family:cafe',
+  'vida:cafes-pastelarias': 'family:cafe',
+  // Flora & fauna
+  'geral:arvores': 'family:flora',
+  'geral:flores-ervas': 'family:flora',
+  'geral:fauna-selvagem': 'family:fauna',
+  'geral:aves-portugal': 'family:fauna',
+  // European geography
+  'geral:capitais-ue': 'family:europa',
+  'geral:paises-europa': 'family:europa',
+};
+
+export function getTopicFamily(tagOrQuestion) {
+  const tag =
+    typeof tagOrQuestion === 'string'
+      ? tagOrQuestion
+      : inferTopicTag(tagOrQuestion);
+  return TOPIC_FAMILIES[tag] || tag;
+}
 
 export function computePromptHash(prompt) {
   return normalizePt(prompt || '').replace(/\s+/g, ' ').trim();
@@ -316,12 +480,133 @@ export function partitionJourneysByLisbonDate(allJourneys, todayLisbonStr) {
   };
 }
 
+const PROMPT_STOPWORDS = new Set([
+  'diz', 'diga', 'indica', 'nome', 'um', 'uma', 'uns', 'umas', 'o', 'a', 'os', 'as',
+  'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas', 'por', 'para',
+  'com', 'sem', 'ou', 'e', 'que', 'se', 'ao', 'aos', 'pelo', 'pela', 'pelos', 'pelas',
+  'portugal', 'portugues', 'portuguesa', 'portugueses', 'portuguesas', 'territorio',
+  'famoso', 'famosa', 'famosos', 'famosas', 'tradicional', 'tradicionais', 'tipico',
+  'tipica', 'tipicos', 'tipicas', 'conhecido', 'conhecida', 'classico', 'classica',
+  'iconico', 'iconica', 'emblematico', 'emblematica', 'celebre', 'grande', 'muito',
+  'mais', 'atual', 'atuais', 'historico', 'historica', 'localizado', 'localizada',
+  'existe', 'existem', 'seja', 'tenha', 'como', 'nao', 'ja', 'foi', 'sao', 'este', 'esta',
+  'fora', 'mitico', 'mitica', 'miticos', 'miticas', 'lendario', 'lendaria',
+]);
+
+/**
+ * Extracts normalized, stopword-free, lightly stemmed keywords from a question prompt
+ * for fuzzy similarity detection across reworded duplicates.
+ */
+export function extractPromptKeywords(prompt = '') {
+  const norm = normalizePt(prompt);
+  if (!norm) return new Set();
+  const tokens = norm.split(/\s+/).filter(Boolean);
+  const out = new Set();
+  for (let t of tokens) {
+    if (t.length <= 2 || PROMPT_STOPWORDS.has(t)) continue;
+    // Light Portuguese plural/gender stemming so "vinhos"/"vinho", "praias"/"praia", "sopas"/"sopa" align
+    if (t.length > 5 && t.endsWith('oes')) t = `${t.slice(0, -3)}ao`;
+    else if (t.length > 4 && t.endsWith('es')) t = t.slice(0, -2);
+    else if (t.length > 3 && t.endsWith('s')) t = t.slice(0, -1);
+    if (t.length <= 2 || PROMPT_STOPWORDS.has(t)) continue;
+    out.add(t);
+  }
+  return out;
+}
+
+/**
+ * Computes Jaccard keyword similarity (0..1) between two question prompts.
+ */
+export function computePromptSimilarity(promptA = '', promptB = '') {
+  const a = extractPromptKeywords(promptA);
+  const b = extractPromptKeywords(promptB);
+  if (a.size === 0 || b.size === 0) return 0;
+  let inter = 0;
+  for (const tok of a) {
+    if (b.has(tok)) inter++;
+  }
+  const union = a.size + b.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+export function arePromptsTooSimilar(promptA = '', promptB = '', threshold = FUZZY_SIMILARITY_THRESHOLD) {
+  if (!promptA || !promptB) return false;
+  if (computePromptHash(promptA) === computePromptHash(promptB)) return true;
+  const a = extractPromptKeywords(promptA);
+  const b = extractPromptKeywords(promptB);
+  if (a.size === 0 || b.size === 0) return false;
+  let inter = 0;
+  for (const tok of a) {
+    if (b.has(tok)) inter++;
+  }
+  const union = a.size + b.size - inter;
+  const jaccard = union > 0 ? inter / union : 0;
+  if (jaccard >= threshold) return true;
+  // Also catch reworded duplicates where one prompt adds a parenthetical explanation
+  // (e.g. "região vitivinícola ou DOC" vs "região de vinho DOC (Denominação de Origem Controlada)")
+  const minSize = Math.min(a.size, b.size);
+  const overlap = minSize > 0 ? inter / minSize : 0;
+  return inter >= 2 && overlap >= 0.65;
+}
+
+/**
+ * Seasonality filter for daily questions:
+ * - Christmas prompts: December only
+ * - New Year / Janeiras prompts: Dec 31 – Jan 6 only
+ * - Summer beach / arraial prompts: May – September only
+ */
+export function isPromptAllowedInMonth(prompt = '', topicTag = '', dateStr = '') {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) return true;
+  const month = Number(dateStr.slice(5, 7));
+  const day = Number(dateStr.slice(8, 10));
+  const n = normalizePt(prompt);
+  const tag = String(topicTag || '');
+
+  // Christmas: December only
+  if (
+    tag.startsWith('natal:') ||
+    tag === 'vida:natal' ||
+    n.includes('natal') ||
+    n.includes('consoada') ||
+    n.includes('presepio')
+  ) {
+    return month === 12;
+  }
+
+  // New Year & Janeiras: Dec 31 to Jan 6
+  if (
+    tag === 'vida:passagem-ano' ||
+    tag === 'vida:ano-novo' ||
+    n.includes('passagem de ano') ||
+    n.includes('ano novo') ||
+    n.includes('1 de janeiro') ||
+    n.includes('janeiras')
+  ) {
+    return (month === 12 && day >= 30) || (month === 1 && day <= 6);
+  }
+
+  // Beaches & summer arraiais: May through September
+  if (
+    tag.startsWith('praias:') ||
+    tag === 'geografia:praias' ||
+    n.includes('praia') ||
+    n.includes('arraial') ||
+    n.includes('festa de verao') ||
+    n.includes('santo popular')
+  ) {
+    return month >= 5 && month <= 9;
+  }
+
+  return true;
+}
+
 /**
  * Computes which topicTags are currently on cooldown for a target dateStr.
  */
 export function getTopicCooldownMap(targetDateStr, existingJourneys, cooldownDays = DEFAULT_COOLDOWN_DAYS) {
   const cooldownMap = {};
   for (const j of existingJourneys || []) {
+    if (j.isSpecial || j.isSub15) continue;
     const gap = daysApartAbs(j.dateStr, targetDateStr);
     if (gap > cooldownDays) continue;
     for (const q of j.questions || []) {
@@ -341,11 +626,43 @@ export function getTopicCooldownMap(targetDateStr, existingJourneys, cooldownDay
 }
 
 /**
+ * Computes which canonical topic super-families are on cooldown for a target dateStr.
+ */
+export function getTopicFamilyCooldownMap(
+  targetDateStr,
+  existingJourneys,
+  familyCooldownDays = SUPER_FAMILY_COOLDOWN_DAYS
+) {
+  const familyMap = {};
+  for (const j of existingJourneys || []) {
+    if (j.isSpecial || j.isSub15) continue;
+    const gap = daysApartAbs(j.dateStr, targetDateStr);
+    if (gap > familyCooldownDays) continue;
+    for (const q of j.questions || []) {
+      const tag = inferTopicTag(q);
+      const family = getTopicFamily(tag);
+      if (!familyMap[family] || gap < familyMap[family].daysApart) {
+        familyMap[family] = {
+          family,
+          tag,
+          daysApart: gap,
+          journeyNumber: j.number,
+          dateStr: j.dateStr,
+          prompt: q.prompt,
+        };
+      }
+    }
+  }
+  return familyMap;
+}
+
+/**
  * Validates a candidate journey before scheduling:
  * - Date format & uniqueness
  * - All 7 questions present with >= 5 answers and valid km tiers
- * - Hard block on exact prompt duplicates across ALL history
- * - Cooldown warnings/blocks on topicTags used within `cooldownDays`
+ * - Hard block on exact prompt duplicates (180d for curated fallback)
+ * - Fuzzy keyword similarity guard within 120 days
+ * - Cooldown checks on topicTags (60d) and canonical topic super-families (30d)
  */
 export function validateCandidateJourney(
   { dateStr, questions, allowCooldownOverride = false },
@@ -371,23 +688,41 @@ export function validateCandidateJourney(
     return { valid: false, errors, warnings };
   }
 
-  // Build historical promptHash index (keep the closest date to target dateStr)
+  const dailyHistory = (existingJourneys || []).filter((j) => !j.isSpecial && !j.isSub15);
+
+  // Build historical promptHash index + recent prompts list for fuzzy similarity
   const seenPrompts = new Map();
-  for (const j of existingJourneys || []) {
+  const recentPromptRecords = [];
+  for (const j of dailyHistory) {
+    const gap = daysApartAbs(j.dateStr, dateStr);
     for (const q of j.questions || []) {
       const h = q.promptHash || computePromptHash(q.prompt);
       if (!h) continue;
-      const gap = daysApartAbs(j.dateStr, dateStr);
       const prev = seenPrompts.get(h);
       if (!prev || gap < prev.gap) {
         seenPrompts.set(h, { number: j.number, dateStr: j.dateStr, prompt: q.prompt, gap });
       }
+      if (gap <= FUZZY_SIMILARITY_COOLDOWN_DAYS) {
+        recentPromptRecords.push({
+          hash: h,
+          prompt: q.prompt,
+          number: j.number,
+          dateStr: j.dateStr,
+          gap,
+        });
+      }
     }
   }
 
-  const cooldownMap = getTopicCooldownMap(dateStr, existingJourneys, cooldownDays);
+  const cooldownMap = getTopicCooldownMap(dateStr, dailyHistory, cooldownDays);
+  const familyCooldownMap = getTopicFamilyCooldownMap(
+    dateStr,
+    dailyHistory,
+    Math.min(cooldownDays, SUPER_FAMILY_COOLDOWN_DAYS)
+  );
   const localHashes = new Set();
   const localTags = new Set();
+  const localFamilies = new Set();
   const validKms = new Set([10, 25, 40, 55, 75, 100]);
 
   questions.forEach((q, idx) => {
@@ -395,13 +730,15 @@ export function validateCandidateJourney(
     const prompt = String(q?.prompt || '').trim();
     const hash = computePromptHash(prompt);
     const tag = inferTopicTag(q);
+    const family = getTopicFamily(tag);
 
     if (prompt.length < 8) {
       errors.push(`Pergunta ${num}: escreve um enunciado com pelo menos 8 caracteres.`);
     } else if (seenPrompts.has(hash)) {
       const prev = seenPrompts.get(hash);
       const allowCuratedReuse =
-        Boolean(q?.fromCuratedBank) && (prev.gap >= cooldownDays || allowCooldownOverride);
+        Boolean(q?.fromCuratedBank) &&
+        (prev.gap >= PROMPT_REUSE_COOLDOWN_DAYS || allowCooldownOverride);
       if (allowCuratedReuse) {
         warnings.push(
           `Pergunta ${num} (Autopiloto) reutiliza pergunta auditada de #${String(prev.number).padStart(3, '0')} (${prev.dateStr}, há ${prev.gap}d).`
@@ -413,13 +750,26 @@ export function validateCandidateJourney(
       }
     } else if (localHashes.has(hash)) {
       errors.push(`Pergunta ${num} repete outra pergunta dentro desta mesma jornada.`);
+    } else {
+      const fuzzyMatch = recentPromptRecords.find(
+        (rec) => rec.hash !== hash && arePromptsTooSimilar(prompt, rec.prompt)
+      );
+      if (fuzzyMatch) {
+        const msg = `Pergunta ${num} é muito semelhante à Jornada #${String(fuzzyMatch.number).padStart(3, '0')} (${fuzzyMatch.dateStr}, há ${fuzzyMatch.gap}d): "${fuzzyMatch.prompt}".`;
+        if (allowCooldownOverride) {
+          warnings.push(msg);
+        } else {
+          errors.push(msg);
+        }
+      }
     }
     if (hash) localHashes.add(hash);
 
-    if (localTags.has(tag)) {
-      warnings.push(`Pergunta ${num}: tema "${TOPIC_TAG_MAP[tag]?.label || tag}" repetido na mesma jornada.`);
+    if (localTags.has(tag) || localFamilies.has(family)) {
+      warnings.push(`Pergunta ${num}: tema "${TOPIC_TAG_MAP[tag]?.label || tag}" (família ${family}) repetido na mesma jornada.`);
     }
     localTags.add(tag);
+    localFamilies.add(family);
 
     if (cooldownMap[tag]) {
       const conflict = cooldownMap[tag];
@@ -428,6 +778,14 @@ export function validateCandidateJourney(
         warnings.push(msg);
       } else {
         errors.push(`${msg} (Cooldown mínimo: ${cooldownDays} dias.)`);
+      }
+    } else if (familyCooldownMap[family]) {
+      const conflict = familyCooldownMap[family];
+      const msg = `Pergunta ${num} pertence à mesma família temática (${family}) usada há ${conflict.daysApart} dia(s) na Jornada #${String(conflict.journeyNumber).padStart(3, '0')} (${conflict.dateStr}): "${conflict.prompt}".`;
+      if (allowCooldownOverride) {
+        warnings.push(msg);
+      } else {
+        errors.push(`${msg} (Cooldown de família: ${Math.min(cooldownDays, SUPER_FAMILY_COOLDOWN_DAYS)} dias.)`);
       }
     }
 

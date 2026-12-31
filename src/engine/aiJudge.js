@@ -751,5 +751,165 @@ export async function generateCalibratedAnswersForSuggestion({
   }
 }
 
+/**
+ * Tier 2b Novelty Generator:
+ * When approved community suggestions and the curated Novelty Reserve Bank have no
+ * unused eligible question for a category, invents a brand-new, Portugal-authentic,
+ * factually calibrated question via Vertex AI Gemini Flash, strictly avoiding all
+ * historical prompts, recent topic families, and out-of-season themes.
+ */
+export async function generateNovelQuestionForCategory({
+  category = 'Vida Portuguesa',
+  dateStr = '',
+  avoidPrompts = [],
+  avoidFamilies = [],
+  isTooSimilarFn = null,
+}) {
+  let token = '';
+  try {
+    token = await getVertexAccessToken();
+  } catch (err) {
+    return { ok: false, reason: `Vertex auth indisponível: ${err.message}` };
+  }
+  if (!token) {
+    return { ok: false, reason: 'Sem token Vertex AI.' };
+  }
+
+  const endpoint = getVertexEndpoint();
+  const monthNum = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? Number(dateStr.slice(5, 7)) : new Date().getUTCMonth() + 1;
+  const seasonHint =
+    monthNum === 12
+      ? 'Mês de dezembro (inverno; evite praias de verão).'
+      : monthNum >= 5 && monthNum <= 9
+        ? 'Meses quentes (primavera/verão; NUNCA temas de Natal ou Ano Novo).'
+        : 'Meses frios/intermédios (NUNCA temas de Natal, Ano Novo, praias de verão ou arraiais de verão).';
+
+  const recentAvoidList = (avoidPrompts || []).slice(-60).map((p) => `- ${p}`).join('\n');
+  const familyAvoidList = Array.from(new Set(avoidFamilies || [])).slice(0, 30).join(', ');
+
+  const systemPrompt = [
+    'És o Curador Criativo da Voltinha (voltinha.pt), o jogo diário português de trivia ao estilo Pointless/Boreen.',
+    'A tua missão é inventar UMA pergunta 100% NOVA, surpreendente, divertida e inconfundivelmente portuguesa para a categoria indicada.',
+    'REGRAS OBRIGATÓRIAS:',
+    '1. NOVIDADE ABSOLUTA: a pergunta NÃO pode repetir nem ser uma variação de NENHUMA pergunta da lista a evitar nem das famílias temáticas bloqueadas.',
+    '2. RIGOR FACTUAL E OBJETIVIDADE: a pergunta deve ter um conjunto objetivo e verificável de respostas reais (mínimo 30 a 45 respostas calibradas em pt-PT), sem opiniões subjetivas.',
+    '3. ACESSIBILIDADE + PROFUNDIDADE: qualquer português deve conseguir lembrar-se de 3–5 respostas fáceis (10–25 km) em 30 segundos, mas especialistas devem encontrar pérolas raras (75–100 km).',
+    '4. ESCALA DE RARIDADE (Opção A):',
+    '   - 10 km: 5–6 respostas mais óbvias.',
+    '   - 25 km: 6–8 respostas muito conhecidas.',
+    '   - 40 km: 6–9 respostas intermédias sólidas.',
+    '   - 55 km: 6–9 respostas exigentes.',
+    '   - 75 km: 6–8 respostas raras de especialista.',
+    '   - 100 km: EXATAMENTE 2 respostas raríssimas ("1 em 200 pessoas em Portugal em 30s").',
+    '5. ALIASES & NEAR-MISSES: inclui aliases naturais sem acentos ou formas curtas em pt-PT, e 1–2 nearMisses educativos.',
+    '6. Responde APENAS com JSON válido neste formato exato:',
+    '{"prompt": string, "ruleNote": string, "topicSlug": string, "isPerson": boolean, "nearMisses": [{"text": string, "aliases": string[], "reason": string}], "answers": [{"name": string, "km": 10|25|40|55|75|100, "aliases": string[]}]}',
+  ].join('\n');
+
+  const userPrompt = [
+    `Categoria alvo: ${category}`,
+    `Data da jornada: ${dateStr || '(futura)'} — ${seasonHint}`,
+    familyAvoidList ? `Famílias temáticas bloqueadas (NÃO usar): ${familyAvoidList}` : '',
+    recentAvoidList ? `Perguntas já usadas (NÃO repetir nem parafrasear):\n${recentAvoidList}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 22000);
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.65,
+          maxOutputTokens: 4800,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '');
+      console.warn(`[aiJudge/novel] Vertex HTTP ${res.status}: ${errTxt.slice(0, 180)}`);
+      return { ok: false, reason: `Vertex HTTP ${res.status}` };
+    }
+
+    const data = await res.json();
+    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = safeParseJudgeJson(rawJson);
+    const prompt = String(parsed?.prompt || '').trim().slice(0, 200);
+    const ruleNote = String(parsed?.ruleNote || '').trim().slice(0, 220);
+    const calibratedAnswers = sanitizeCalibratedAnswers(parsed?.answers || [], MAX_SUGGESTION_SEEDED_LYNX);
+
+    if (prompt.length < 10 || calibratedAnswers.length < 20) {
+      return { ok: false, reason: 'Pergunta gerada inválida ou com poucas respostas.' };
+    }
+
+    if (typeof isTooSimilarFn === 'function' && isTooSimilarFn(prompt)) {
+      return { ok: false, reason: 'Pergunta gerada demasiado semelhante a histórico recente.' };
+    }
+
+    const slug = normalizePt(parsed?.topicSlug || prompt)
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36);
+    const catPrefix =
+      category === 'Vida Portuguesa'
+        ? 'vida'
+        : category === 'Geografia'
+          ? 'geografia'
+          : category === 'Música & Entretenimento'
+            ? 'musica'
+            : category === 'História'
+              ? 'historia'
+              : category === 'Desporto'
+                ? 'desporto'
+                : category === 'Cultura & Língua'
+                  ? 'cultura'
+                  : 'geral';
+
+    const nearMisses = Array.isArray(parsed?.nearMisses)
+      ? parsed.nearMisses
+          .filter((nm) => nm && typeof nm.text === 'string' && nm.text.trim() && nm.reason)
+          .slice(0, 3)
+          .map((nm) => ({
+            text: String(nm.text).trim().slice(0, 80),
+            aliases: Array.isArray(nm.aliases) ? nm.aliases.map((al) => String(al).trim()).filter(Boolean) : [],
+            reason: String(nm.reason).trim().slice(0, 200),
+          }))
+      : [];
+
+    return {
+      ok: true,
+      source: 'vertex_ai_novel',
+      question: {
+        category,
+        topicTag: `${catPrefix}:ai-${slug || 'novidade'}`,
+        prompt,
+        ruleNote,
+        isPerson: Boolean(parsed?.isPerson),
+        nearMisses,
+        answers: calibratedAnswers,
+        aiGeneratedNovel: true,
+      },
+    };
+  } catch (err) {
+    console.warn('[aiJudge/novel] error:', err?.message || err);
+    return { ok: false, reason: err?.message || 'Erro ao gerar pergunta nova com IA' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 
 

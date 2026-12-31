@@ -11,6 +11,7 @@ import { getMessaging as getAdminMessaging } from 'firebase-admin/messaging';
 import { getAppCheck as getAdminAppCheck } from 'firebase-admin/app-check';
 
 import { SEED_JOURNEYS } from './src/data/journeys.js';
+import { NOVELTY_BANK } from './src/data/noveltyBank.js';
 import { getAnimalForKm } from './src/data/animals.js';
 import { getRouteById } from './src/data/routes.js';
 import { DISTRICT_BY_ID, MACRO_REGIONS, isValidDistrictId } from './src/data/districts.js';
@@ -19,6 +20,7 @@ import { BOMB_TEEN_QUESTIONS } from './src/data/bombTeenDeck.js';
 import { levenshtein, matchAnswer, normalizePt, singularizePhrasePt } from './src/engine/matcher.js';
 import {
   generateCalibratedAnswersForSuggestion,
+  generateNovelQuestionForCategory,
   judgeAnswerWithAI,
   judgeBombAnswerFast,
   judgeDailyAnswerLive,
@@ -37,6 +39,11 @@ import {
   partitionJourneysByLisbonDate,
   validateCandidateJourney,
 } from './src/engine/scheduler.js';
+import {
+  AUTOPILOT_CORE_CATEGORIES,
+  buildNovelAutopilotSlotsForDate,
+  normalizeAutopilotCategory,
+} from './src/engine/autopilot.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -187,37 +194,7 @@ async function getAllJourneys(forceRefresh = false) {
   return refreshJourneysCache(todayStr);
 }
 
-const AUTOPILOT_CORE_CATEGORIES = [
-  'Vida Portuguesa',
-  'Geografia',
-  'Música & Entretenimento',
-  'História',
-  'Desporto',
-  'Cultura & Língua',
-  'Cultura Geral',
-];
 const autopilotLocks = new Map(); // dateStr -> Promise
-
-function deterministicHash(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function isSeasonalPrompt(prompt = '') {
-  const n = normalizePt(prompt);
-  return (
-    n.includes('natal') ||
-    n.includes('consoada') ||
-    n.includes('presepio') ||
-    n.includes('passagem de ano') ||
-    n.includes('ano novo') ||
-    n.includes('janeiras')
-  );
-}
 
 function formatAuthorCredit(authorName = '', district = '') {
   const name = String(authorName || '').trim().slice(0, 40);
@@ -250,13 +227,6 @@ async function resolveSuggestionCredit(suggestion = {}, explicitCredit = '') {
   return formatAuthorCredit(authorName, district);
 }
 
-function normalizeAutopilotCategory(category = '') {
-  if (AUTOPILOT_CORE_CATEGORIES.includes(category)) return category;
-  if (category === 'Geografia & Território') return 'Geografia';
-  if (category === 'Gastronomia') return 'Vida Portuguesa';
-  return 'Cultura Geral';
-}
-
 function resolveCategorySlotIndex(category = '', existingQuestions = []) {
   const normTarget = normalizePt(category);
   if (Array.isArray(existingQuestions) && existingQuestions.length > 0 && normTarget) {
@@ -268,102 +238,84 @@ function resolveCategorySlotIndex(category = '', existingQuestions = []) {
   return coreIdx >= 0 ? coreIdx : 0;
 }
 
+async function fetchApprovedCommunitySuggestions() {
+  try {
+    const snap = await db
+      .collection('questionSuggestions')
+      .where('status', '==', 'approved')
+      .limit(40)
+      .get();
+    const list = [];
+    for (const d of snap.docs) {
+      const data = d.data() || {};
+      const credit = await resolveSuggestionCredit(data);
+      list.push({ id: d.id, ...data, suggestedBy: credit });
+    }
+    return list;
+  } catch (err) {
+    console.warn('fetchApprovedCommunitySuggestions skipped:', err?.message || err);
+    return [];
+  }
+}
+
+async function markPromotedSuggestionsScheduled(questions, { journeyId, journeyNumber, dateStr }) {
+  const nowIso = new Date().toISOString();
+  const tasks = [];
+  (questions || []).forEach((q, slotIdx) => {
+    const sgId = String(q?.sourceSuggestionId || '').trim();
+    if (!sgId) return;
+    tasks.push(
+      db
+        .collection('questionSuggestions')
+        .doc(sgId)
+        .update({
+          status: 'scheduled',
+          scheduledAt: nowIso,
+          scheduledJourneyId: journeyId,
+          scheduledJourneyNumber: journeyNumber,
+          scheduledDateStr: dateStr,
+          scheduledSlotIndex: slotIdx,
+          ...(q.suggestedBy ? { suggestedBy: q.suggestedBy } : {}),
+        })
+        .catch(() => {})
+    );
+  });
+  if (tasks.length > 0) await Promise.all(tasks);
+}
+
 /**
- * Picks audited, cooldown-aware, Option-A-calibrated questions from SEED_JOURNEYS
- * for any unfilled category slots on `dateStr`.
+ * 3-Tier Novelty-First Autopilot:
+ * Tier 1  — Approved community suggestions (status === 'approved')
+ * Tier 2a — Curated Novelty Reserve Bank (`NOVELTY_BANK`, never played)
+ * Tier 2b — Grounded Vertex AI Novel Question Generator (`generateNovelQuestionForCategory`)
+ * Tier 3  — Strictly gated non-special fallback (180d exact / 120d fuzzy / 60d tag / 30d family)
  */
-function buildAutopilotSlotsForDate(
+async function buildAutopilotSlotsForDate(
   dateStr,
   allJourneys,
   {
     cooldownDays = DEFAULT_COOLDOWN_DAYS,
     skipSlots = new Set(),
     existingPrompts = new Set(),
+    existingPromptTexts = [],
     usedTags = new Set(),
+    allowAiGeneration = true,
   } = {}
 ) {
-  const cooldownMap = getTopicCooldownMap(dateStr, allJourneys, cooldownDays);
-  const monthNum = Number(String(dateStr || '').slice(5, 7));
-  const allowSeasonal = monthNum === 12;
-
-  const lastUsedByPrompt = new Map();
-  const dailyJourneys = (allJourneys || [])
-    .filter((j) => !j.isSpecial && !j.isSub15 && j.dateStr)
-    .sort((a, b) => (a.dateStr || '').localeCompare(b.dateStr || ''));
-  for (const j of dailyJourneys) {
-    for (const q of j.questions || []) {
-      const ph = computePromptHash(q.prompt || '');
-      if (ph) lastUsedByPrompt.set(ph, j.dateStr);
-    }
-  }
-
-  const poolByCategory = new Map(AUTOPILOT_CORE_CATEGORIES.map((c) => [c, []]));
-  const seenPrompts = new Set();
-  for (const sj of SEED_JOURNEYS) {
-    if (sj.isSub15) continue;
-    for (const q of sj.questions || []) {
-      const ph = computePromptHash(q.prompt || '');
-      if (!ph || seenPrompts.has(ph) || existingPrompts.has(ph)) continue;
-      if (!allowSeasonal && isSeasonalPrompt(q.prompt)) continue;
-      const cat = normalizeAutopilotCategory(q.category);
-      const tag = q.topicTag || inferTopicTag(q);
-      seenPrompts.add(ph);
-      poolByCategory.get(cat).push({
-        ...q,
-        category: cat,
-        topicTag: tag,
-        _promptHash: ph,
-        _lastUsed: lastUsedByPrompt.get(ph) || '0000-00-00',
-        _inCooldown: Boolean(cooldownMap[tag]),
-      });
-    }
-  }
-
-  const pickedSlots = [];
-  const usedHashes = new Set(existingPrompts);
-  const localTags = new Set(usedTags);
-  for (let ci = 0; ci < AUTOPILOT_CORE_CATEGORIES.length; ci++) {
-    if (skipSlots.has(ci)) continue;
-    const cat = AUTOPILOT_CORE_CATEGORIES[ci];
-    const candidates = (poolByCategory.get(cat) || []).filter((c) => !usedHashes.has(c._promptHash));
-    if (candidates.length === 0) continue;
-
-    candidates.sort((a, b) => {
-      if (a._inCooldown !== b._inCooldown) return a._inCooldown ? 1 : -1;
-      const aDupTag = localTags.has(a.topicTag) ? 1 : 0;
-      const bDupTag = localTags.has(b.topicTag) ? 1 : 0;
-      if (aDupTag !== bDupTag) return aDupTag - bDupTag;
-      const dCmp = a._lastUsed.localeCompare(b._lastUsed);
-      if (dCmp !== 0) return dCmp;
-      const ha = deterministicHash(`${dateStr}:${cat}:${a._promptHash}`);
-      const hb = deterministicHash(`${dateStr}:${cat}:${b._promptHash}`);
-      return ha - hb;
-    });
-
-    const picked = candidates[0];
-    usedHashes.add(picked._promptHash);
-    localTags.add(picked.topicTag);
-    const calibratedAnswers = (picked.answers || []).map((a) => ({
-      name: a.name,
-      km: getCalibratedCuratedKm(picked, a),
-      aliases: Array.isArray(a.aliases) ? a.aliases : [],
-    }));
-    pickedSlots.push({
-      index: ci,
-      category: cat,
-      topicTag: picked.topicTag,
-      prompt: picked.prompt,
-      promptHash: picked._promptHash,
-      ruleNote: picked.ruleNote || '',
-      suggestedBy: '',
-      isPerson: Boolean(picked.isPerson),
-      nearMisses: Array.isArray(picked.nearMisses) ? picked.nearMisses : [],
-      fromCuratedBank: true,
-      answers: calibratedAnswers,
-    });
-  }
-
-  return pickedSlots;
+  const approvedSuggestions = await fetchApprovedCommunitySuggestions();
+  return buildNovelAutopilotSlotsForDate(dateStr, allJourneys, {
+    cooldownDays,
+    skipSlots,
+    existingPrompts,
+    existingPromptTexts,
+    usedTags,
+    approvedSuggestions,
+    noveltyBank: NOVELTY_BANK,
+    seedJourneys: SEED_JOURNEYS,
+    calibrateKmFn: getCalibratedCuratedKm,
+    generateNovelFn: generateNovelQuestionForCategory,
+    allowAiGeneration,
+  });
 }
 
 /**
@@ -521,10 +473,11 @@ async function publishQuestionToFutureDate({
     answers: sanitizedAnswers,
   };
 
-  const autopilotSlots = buildAutopilotSlotsForDate(dateStr, all, {
+  const autopilotSlots = await buildAutopilotSlotsForDate(dateStr, all, {
     cooldownDays,
     skipSlots: new Set([targetIdx]),
     existingPrompts: new Set([nextQuestion.promptHash].filter(Boolean)),
+    existingPromptTexts: [nextQuestion.prompt],
     usedTags: new Set([finalTopicTag].filter(Boolean)),
   });
   const byIdx = new Map(autopilotSlots.map((s) => [s.index, s]));
@@ -564,6 +517,11 @@ async function publishQuestionToFutureDate({
   };
 
   await db.collection('journeys').doc(id).set(newJourney);
+  await markPromotedSuggestionsScheduled(assembledQuestions, {
+    journeyId: id,
+    journeyNumber: nextNumber,
+    dateStr,
+  });
   invalidateJourneysCache();
 
   return {
@@ -584,10 +542,11 @@ async function publishQuestionToFutureDate({
 }
 
 /**
- * 100% curated Autopilot safety net:
+ * 3-Tier Novelty-First Autopilot safety net:
  * If no daily Voltinha is manually scheduled for todayLisbonStr, automatically assembles
- * 7 distinct questions (1 per core category) EXCLUSIVELY from our audited SEED_JOURNEYS bank,
- * prioritizing questions not used in the last 14 days (never invents unverified answers).
+ * 7 distinct novel questions (1 per core category):
+ * Tier 1 (approved community suggestions) -> Tier 2a (unplayed Novelty Bank) ->
+ * Tier 2b (grounded Vertex AI novel question) -> Tier 3 (strictly gated non-special fallback).
  */
 async function ensureTodayJourneyAutopilot(allJourneys, todayLisbonStr) {
   const hasExactToday = allJourneys.some(
@@ -612,7 +571,7 @@ async function ensureTodayJourneyAutopilot(allJourneys, todayLisbonStr) {
       });
       if (alreadyExists) return null;
 
-      const slots = buildAutopilotSlotsForDate(todayLisbonStr, allJourneys, {
+      const slots = await buildAutopilotSlotsForDate(todayLisbonStr, allJourneys, {
         cooldownDays: DEFAULT_COOLDOWN_DAYS,
       });
       if (slots.length !== 7) return null;
@@ -637,8 +596,13 @@ async function ensureTodayJourneyAutopilot(allJourneys, todayLisbonStr) {
       };
 
       await db.collection('journeys').doc(nextId).set(newJourney);
+      await markPromotedSuggestionsScheduled(chosenQuestions, {
+        journeyId: nextId,
+        journeyNumber: nextNum,
+        dateStr: todayLisbonStr,
+      });
       invalidateJourneysCache();
-      console.log(`Autopilot created curated daily Voltinha #${nextId} for ${todayLisbonStr} (route=${routeId}).`);
+      console.log(`Autopilot created novel daily Voltinha #${nextId} for ${todayLisbonStr} (route=${routeId}).`);
       return newJourney;
     } catch (err) {
       console.error('Autopilot daily journey creation error:', err);
@@ -7397,30 +7361,30 @@ app.get('/api/curator/schedule', requireAuth, requireAdmin, async (req, res) => 
   }
 });
 
-// Fill empty category slots in the Curator JourneyScheduler with audited, cooldown-safe SEED_JOURNEYS questions
+// Fill empty category slots in the Curator JourneyScheduler with novel, cooldown-safe questions
 app.post('/api/curator/schedule/autopilot-fill', requireAuth, requireAdmin, async (req, res) => {
   try {
     const todayLisbonStr = getLisbonDateStr();
     const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.dateStr || ''))
       ? String(req.body.dateStr)
       : addDaysToDateStr(todayLisbonStr, 1);
-    const cooldownDays = Math.max(1, Math.min(60, Number(req.body?.cooldownDays) || DEFAULT_COOLDOWN_DAYS));
+    const cooldownDays = Math.max(1, Math.min(180, Number(req.body?.cooldownDays) || DEFAULT_COOLDOWN_DAYS));
     const filledSlots = new Set(
       (Array.isArray(req.body?.filledSlots) ? req.body.filledSlots : [])
         .map((n) => Number(n))
         .filter((n) => Number.isInteger(n) && n >= 0 && n < AUTOPILOT_CORE_CATEGORIES.length)
     );
-    const existingPrompts = new Set(
-      (Array.isArray(req.body?.existingPrompts) ? req.body.existingPrompts : [])
-        .map((p) => computePromptHash(String(p || '')))
-        .filter(Boolean)
-    );
+    const rawExistingPrompts = Array.isArray(req.body?.existingPrompts)
+      ? req.body.existingPrompts.map((p) => String(p || '').trim()).filter(Boolean)
+      : [];
+    const existingPrompts = new Set(rawExistingPrompts.map((p) => computePromptHash(p)).filter(Boolean));
 
     const all = await getAllJourneys();
-    const pickedSlots = buildAutopilotSlotsForDate(dateStr, all, {
+    const pickedSlots = await buildAutopilotSlotsForDate(dateStr, all, {
       cooldownDays,
       skipSlots: filledSlots,
       existingPrompts,
+      existingPromptTexts: rawExistingPrompts,
     });
 
     return res.json({ ok: true, dateStr, slots: pickedSlots });
