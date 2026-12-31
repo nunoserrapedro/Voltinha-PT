@@ -23,6 +23,7 @@ import {
 } from './firebase.js';
 import PlayView from './components/PlayView.jsx';
 import BombFabOverlay from './components/BombFabOverlay.jsx';
+import { NewYearFireworksSalute } from './components/NewYearFireworksSalute.jsx';
 import { ANIMALS } from './data/animals.js';
 import { FaunaIcon, GarageVehicleSvg, VoltinhaLogoMark } from './components/VoltinhaArt.jsx';
 import {
@@ -608,6 +609,7 @@ export default function App() {
   return (
     <div>
       <div className="azulejo-strip" />
+      <NewYearFireworksSalute todayLisbonStr={todayJourney?.dateStr} />
 
       <header className="topbar">
         <div className="topbar-inner">

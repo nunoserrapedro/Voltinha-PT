@@ -34,6 +34,7 @@ import AzulejoDivider from './AzulejoDivider.jsx';
 import { AdSenseSlot, BicaSupportCard } from './MonetizationWidgets.jsx';
 import { PopSurfHeroSvg } from './GameIcons.jsx';
 import { CelebrationBurst, useAnimatedNumber } from './CelebrationBurst.jsx';
+import { triggerNewYearSalute } from './NewYearFireworksSalute.jsx';
 import {
   BanterIntroBanner,
   BanterVerdictCard,
@@ -689,6 +690,7 @@ export default function PlayView({
     if (nextIdx >= journey.questions.length) {
       clearInProgressRun(journey?.id);
       setPhase('summary');
+      triggerNewYearSalute();
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
