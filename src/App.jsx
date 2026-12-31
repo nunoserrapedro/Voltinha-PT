@@ -1,6 +1,15 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { ExternalLink, Moon, Sun, X } from 'lucide-react';
+import {
+  ExternalLink,
+  LogIn,
+  Moon,
+  Sun,
+  Timer,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import {
   OperationType,
   apiFetch,
@@ -1072,7 +1081,7 @@ export default function App() {
         })()}
       </nav>
 
-      {/* Krillion-style Apple-minimalist Slide-Over Menu (hides all secondary details cleanly) */}
+      {/* Voltinha Road-Trip Slide-Over Menu Drawer */}
       {menuOpen && (
         <div
           className="voltinha-menu-backdrop"
@@ -1082,8 +1091,9 @@ export default function App() {
           onClick={() => setMenuOpen(false)}
         >
           <div className="voltinha-menu-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between" style={{ paddingBottom: '0.65rem', borderBottom: '1px solid var(--border)' }}>
-              <strong style={{ fontSize: '1.08rem', fontFamily: 'var(--font-display)' }}>Menu · Voltinha</strong>
+            {/* 1. Simple Drawer Header */}
+            <div className="vmenu-head">
+              <span className="vmenu-head-title">Menu</span>
               <button
                 type="button"
                 className="duel-dismiss-btn"
@@ -1094,106 +1104,311 @@ export default function App() {
               </button>
             </div>
 
-            <div className="stack-sm">
-              <div className="menu-section-label">Arquivo & Modos</div>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigateTab('archive');
-                }}
-              >
-                <span><strong>Arquivo de Voltinhas</strong></span>
-                <span className="menu-row-sub">Ver todos</span>
-              </button>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigateTab('family');
-                }}
-              >
-                <span>Bomba Voltinha (2–10 amigos)</span>
-                <span className="menu-row-sub">Ao vivo</span>
-              </button>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => {
-                  setMenuOpen(false);
-                  handleOpenArchivePlay('natal-01');
-                }}
-              >
-                <span>Especial Natal</span>
-                <span className="menu-row-sub">Jogar</span>
-              </button>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => {
-                  setMenuOpen(false);
-                  handleOpenArchivePlay('praias-01');
-                }}
-              >
-                <span>Especial Praias</span>
-                <span className="menu-row-sub">Jogar</span>
-              </button>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigateTab('my_leagues');
-                }}
-              >
-                <span>Ligas Privadas & Ranking</span>
-                <span className="menu-row-sub">Abrir</span>
-              </button>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigateTab('more');
-                }}
-              >
-                <span>Guia completo e Definições</span>
-                <span className="menu-row-sub">Abrir</span>
-              </button>
-            </div>
-
-            <div className="stack-sm">
-              <div className="menu-section-label">Como jogar</div>
-              <div className="menu-howto-card">
-                <p><strong>1.</strong> 7 perguntas diárias sobre Portugal ({gameMode === 'sub15' ? '45s' : '30s'} cada).</p>
-                <p><strong>2.</strong> <strong>Evita o óbvio:</strong> respostas raras valem até <strong>100 km</strong> (Lince-ibérico)!</p>
-                <p><strong>3.</strong> Soma até <strong>700 km</strong> e compara no Ranking.</p>
-                <div className="menu-fauna-strip" aria-label="Escala dos 6 animais">
-                  {ANIMALS.filter((a) => a.id !== 'espertinho').map((a) => (
-                    <div key={a.id} className="menu-fauna-pill" title={`${a.name} · ${a.km} km`}>
-                      <FaunaIcon id={a.id} size={24} />
-                      <span>{a.km}</span>
-                    </div>
-                  ))}
+            {/* 2. Voltinha Road-Trip Pass (Vehicle + Account + Garage) */}
+            <div className="vmenu-pass-card">
+              <div className="vmenu-pass-top">
+                <div className="vmenu-pass-veh">
+                  <GarageVehicleSvg id={garage.avatarId} width={38} height={38} />
                 </div>
+                <div className="vmenu-pass-meta">
+                  <span className="vmenu-pass-name">
+                    {user
+                      ? (profile?.nickname || user.displayName || 'Viajante').split(' ')[0]
+                      : 'Viajante'}
+                  </span>
+                  <span className="vmenu-pass-sub">
+                    {(garage.unlockedAvatars || []).length} veículo
+                    {(garage.unlockedAvatars || []).length === 1 ? '' : 's'} na Garagem
+                  </span>
+                </div>
+              </div>
+              <div className="vmenu-pass-actions">
+                <button
+                  type="button"
+                  className="vmenu-pass-btn"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setGarageModalOpen(true);
+                  }}
+                >
+                  Abrir Garagem
+                </button>
+                {user ? (
+                  <button
+                    type="button"
+                    className="vmenu-pass-btn"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      navigateTab('more');
+                    }}
+                  >
+                    O Meu Perfil
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="vmenu-pass-btn is-primary"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      handleSignIn();
+                    }}
+                  >
+                    <LogIn size={14} aria-hidden="true" />
+                    <span>Entrar</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="stack-sm">
-              <div className="menu-section-label">Aparência</div>
-              <button
-                type="button"
-                className="menu-nav-row"
-                onClick={() => setVisualTheme(visualTheme === 'dark' ? 'board' : 'dark')}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
-                  {visualTheme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-                  {visualTheme === 'dark' ? 'Mudar para Modo Claro' : 'Modo Entardecer (Escuro)'}
-                </span>
-                <span className="menu-row-sub">{visualTheme === 'dark' ? 'Entardecer' : 'Claro'}</span>
-              </button>
+            {/* 3. 2x3 Pixel-Art Destinations Grid */}
+            <div className="stack-xs">
+              <div className="menu-section-label">Para onde vamos?</div>
+              <div className="vmenu-dest-grid">
+                <button
+                  type="button"
+                  className={`vmenu-dest-tile ${tab === 'today' && !activeArchiveJourney ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setActiveArchiveJourney(null);
+                    navigateTab('today');
+                  }}
+                >
+                  <img
+                    src="/images/sprites/nav_hoje_active.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="pt-pixel-sprite"
+                    aria-hidden="true"
+                  />
+                  <span>Hoje</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`vmenu-dest-tile ${tab === 'archive' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('archive');
+                  }}
+                >
+                  <img
+                    src="/images/sprites/nav_arquivo_active.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="pt-pixel-sprite"
+                    aria-hidden="true"
+                  />
+                  <span>Arquivo</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`vmenu-dest-tile ${tab === 'family' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('family');
+                  }}
+                >
+                  <img
+                    src="/images/sprites/nav_bomba_active.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="pt-pixel-sprite"
+                    aria-hidden="true"
+                  />
+                  <span>Bomba</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`vmenu-dest-tile ${tab === 'my_leagues' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('my_leagues');
+                  }}
+                >
+                  <img
+                    src="/images/sprites/nav_amigos_active.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="pt-pixel-sprite"
+                    aria-hidden="true"
+                  />
+                  <span>Ligas</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`vmenu-dest-tile ${tab === 'leagues' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('leagues');
+                  }}
+                >
+                  <img
+                    src="/images/sprites/nav_ranking_active.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="pt-pixel-sprite"
+                    aria-hidden="true"
+                  />
+                  <span>Ranking</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="vmenu-dest-tile"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handleOpenArchivePlay('natal-01');
+                  }}
+                >
+                  <img
+                    src="/images/sprites/trp_xmas_pioneer.png"
+                    alt=""
+                    width={24}
+                    height={24}
+                    className="pt-pixel-sprite"
+                    aria-hidden="true"
+                  />
+                  <span>Especiais</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 4. Inline Travel Preferences Switches */}
+            <div className="stack-xs">
+              <div className="menu-section-label">Preferências de Viagem</div>
+              <div className="vmenu-prefs-box" role="group" aria-label="Preferências de viagem">
+                <button
+                  type="button"
+                  className="vmenu-pref-row"
+                  aria-pressed={profile?.soundEnabled !== false}
+                  onClick={() => {
+                    const nextSound = !(profile?.soundEnabled !== false);
+                    try {
+                      localStorage.setItem('voltinha_sound_muted_v1', nextSound ? '0' : '1');
+                    } catch {}
+                    handleSaveSettings({ soundEnabled: nextSound });
+                  }}
+                >
+                  <span className="vmenu-pref-left">
+                    {profile?.soundEnabled !== false ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                    <span>Efeitos sonoros</span>
+                  </span>
+                  <span className={`vmenu-pref-state ${profile?.soundEnabled !== false ? 'is-on' : ''}`}>
+                    {profile?.soundEnabled !== false ? 'Ligado' : 'Mudo'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="vmenu-pref-row"
+                  aria-pressed={visualTheme === 'dark'}
+                  onClick={() => setVisualTheme(visualTheme === 'dark' ? 'board' : 'dark')}
+                >
+                  <span className="vmenu-pref-left">
+                    {visualTheme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
+                    <span>Aspeto</span>
+                  </span>
+                  <span className={`vmenu-pref-state ${visualTheme === 'dark' ? 'is-on' : ''}`}>
+                    {visualTheme === 'dark' ? 'Escuro' : 'Claro'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="vmenu-pref-row"
+                  aria-pressed={profile?.timerEnabled ?? true}
+                  onClick={() => handleSaveSettings({ timerEnabled: !(profile?.timerEnabled ?? true) })}
+                >
+                  <span className="vmenu-pref-left">
+                    <Timer size={16} />
+                    <span>Cronómetro</span>
+                  </span>
+                  <span className={`vmenu-pref-state ${(profile?.timerEnabled ?? true) ? 'is-on' : ''}`}>
+                    {(profile?.timerEnabled ?? true)
+                      ? `${gameMode === 'sub15' ? '45s' : '30s'}`
+                      : 'Desligado'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* 5. Compact Utility Pills + Subtle Legal Line */}
+            <div className="vmenu-footer">
+              <div className="vmenu-help-pills">
+                <button
+                  type="button"
+                  className="vmenu-help-pill"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('more');
+                  }}
+                >
+                  Como jogar
+                </button>
+                <button
+                  type="button"
+                  className="vmenu-help-pill"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('more');
+                  }}
+                >
+                  Sugerir pergunta
+                </button>
+                <button
+                  type="button"
+                  className="vmenu-help-pill"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('more');
+                  }}
+                >
+                  {isAdmin ? 'Curadoria' : 'Definições'}
+                </button>
+              </div>
+
+              <div className="vmenu-legal-row">
+                <button
+                  type="button"
+                  className="vmenu-legal-btn"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('privacy');
+                  }}
+                >
+                  Privacidade
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="vmenu-legal-btn"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('terms');
+                  }}
+                >
+                  Termos
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="vmenu-legal-btn"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    navigateTab('contact');
+                  }}
+                >
+                  Contacto
+                </button>
+              </div>
             </div>
           </div>
         </div>
