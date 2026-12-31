@@ -697,7 +697,7 @@ function randomCode(len = 5) {
 
 // Seed journeys into Firestore Enterprise (idempotent)
 let seededPromise = null;
-const SEED_VERSION = 25;
+const SEED_VERSION = 26;
 const DYNAMIC_PRIOR_WEIGHT = 25; // Curated anchor strong enough to avoid small-sample Lince inflation
 const MAX_SEEDED_LYNX_PER_QUESTION = 2; // Keep at most 2 deepest seeded 100 km answers per question (~84% less Lince inflation)
 const CURATED_KM_PRIOR_PERCENTILE = {
@@ -815,6 +815,26 @@ function mergeSeedQuestions(existingQuestions = [], seedQuestions = []) {
   return seedQuestions.map((sq, idx) => {
     const eq = existingQuestions[idx];
     if (eq && (eq.curatorReplaced || eq.sourceSuggestionId || eq.suggestedBy)) {
+      if (/parque de campismo/i.test(String(eq.prompt || ''))) {
+        const cleaned = (eq.answers || []).map((a) => {
+          if (!/cepo verde/i.test(String(a?.name || '')) && Array.isArray(a?.aliases)) {
+            const filtered = a.aliases.filter((al) => !/cepo verde/i.test(String(al || '')));
+            if (filtered.length !== a.aliases.length) {
+              return { ...a, aliases: filtered };
+            }
+          }
+          return a;
+        });
+        const hasCepoVerde = cleaned.some((a) => /cepo verde/i.test(String(a?.name || '')));
+        if (!hasCepoVerde) {
+          cleaned.push({
+            name: 'Parque de Campismo Cepo Verde',
+            aliases: ['Cepo Verde', 'Camping Cepo Verde', 'Parque de Campismo do Cepo Verde'],
+            km: 75,
+          });
+        }
+        return { ...eq, answers: cleaned };
+      }
       return eq;
     }
     if (!eq || normalizePt(eq.prompt) !== normalizePt(sq.prompt)) return sq;

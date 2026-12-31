@@ -454,34 +454,47 @@ export function matchAnswer(question, rawInput, options = {}) {
       'ao', 'aos', 'e', 'ou', 'que', 'se', 'por', 'para', 'com', 'sem',
       'nao', 'mais', 'muito', 'muita', 'todo', 'toda', 'todos', 'todas',
       'ha', 'tem', 'sao', 'ser', 'esta', 'estao', 'foi', 'vai', 'vem',
+      // Generic venue/geo/institution nouns that must NOT drive proverb phrase-overlap matches
+      'parque', 'campismo', 'camping', 'praia', 'fluvial', 'festival', 'festa',
+      'natural', 'nacional', 'reserva', 'mosteiro', 'convento', 'palacio',
+      'santuario', 'castelo', 'igreja', 'catedral', 'estadio', 'clube',
+      'futebol', 'desportivo', 'sporting', 'atletico', 'associacao',
+      'municipio', 'camara', 'museu', 'teatro', 'jardim', 'serra', 'lagoa',
+      'barragem', 'albufeira', 'ilha', 'cabo', 'farol', 'ponte', 'estacao',
+      'quinta', 'hotel', 'pousada', 'restaurante', 'discoteca', 'queijo',
+      'vinho', 'doce', 'arroz', 'bacalhau', 'pastel', 'nossa', 'senhora',
+      'santo', 'santa', 'sra', 'portugal', 'portugues', 'portuguesa',
     ]);
     const toContentWords = (str) =>
       singularizePhrasePt(str)
         .split(' ')
         .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
 
-    const prefixMatches = [];
-    for (const ans of answers) {
-      const forms = getAllForms(ans);
-      const isLongPhrase = forms.some((f) => f.split(' ').length >= 4);
-      if (!isLongPhrase) continue;
-      const hit = forms.some(
-        (f) => f.startsWith(`${norm} `) || norm.startsWith(`${f} `)
-      );
-      if (hit) prefixMatches.push(ans);
-    }
-    if (prefixMatches.length === 1) {
-      return { status: 'matched', answer: prefixMatches[0] };
-    }
-    if (prefixMatches.length > 1 && prefixMatches.length <= 3) {
-      return {
-        status: 'did_you_mean',
-        suggestions: prefixMatches.map((a) => a.name),
-      };
+    const inputContent = Array.from(new Set(toContentWords(norm)));
+
+    if (inputContent.length >= 2) {
+      const prefixMatches = [];
+      for (const ans of answers) {
+        const forms = getAllForms(ans);
+        const isLongPhrase = forms.some((f) => f.split(' ').length >= 4);
+        if (!isLongPhrase) continue;
+        const hit = forms.some(
+          (f) => f.startsWith(`${norm} `) || norm.startsWith(`${f} `)
+        );
+        if (hit) prefixMatches.push(ans);
+      }
+      if (prefixMatches.length === 1) {
+        return { status: 'matched', answer: prefixMatches[0] };
+      }
+      if (prefixMatches.length > 1 && prefixMatches.length <= 3) {
+        return {
+          status: 'did_you_mean',
+          suggestions: prefixMatches.map((a) => a.name),
+        };
+      }
     }
 
     // Content-word overlap for wording variations of multi-word proverbs/sayings
-    const inputContent = Array.from(new Set(toContentWords(norm)));
     if (inputContent.length >= 2) {
       let bestAns = null;
       let bestScore = 0;
