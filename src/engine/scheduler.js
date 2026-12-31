@@ -136,6 +136,11 @@ export const TOPIC_TAGS = [
   { id: 'vinhos:petiscos', category: 'Vida Portuguesa', label: 'Petiscos de Tasca' },
   { id: 'vinhos:licores', category: 'Vida Portuguesa', label: 'Licores & Aguardentes' },
   { id: 'vinhos:conventuais', category: 'Cultura & Língua', label: 'Doces Conventuais' },
+  { id: 'vida:ano-novo', category: 'Vida Portuguesa', label: 'Ano Novo & Resoluções' },
+  { id: 'geografia:inverno-termas', category: 'Geografia', label: 'Inverno, Montanha & Termas' },
+  { id: 'musica:salas-teatros', category: 'Música & Entretenimento', label: 'Salas de Espetáculos & Teatros' },
+  { id: 'desporto:modalidades-desportivas', category: 'Desporto', label: 'Modalidades Desportivas' },
+  { id: 'cultura:museus', category: 'Cultura & Língua', label: 'Museus de Portugal' },
 ];
 
 export const TOPIC_TAG_MAP = Object.fromEntries(TOPIC_TAGS.map((t) => [t.id, t]));
@@ -241,10 +246,42 @@ export function getSuggestedRouteForDate(dateStr) {
   return map[dow] || 'en2';
 }
 
+export const FIRST_DAILY_JOURNEY_DATE = '2026-12-17';
+
 export function addDaysToDateStr(dateStr, days = 1) {
   const d = new Date(`${dateStr}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Computes the deterministic chronological edition number and zero-padded ID
+ * for a regular daily journey based on its Europe/Lisbon YYYY-MM-DD dateStr
+ * (#001 = 2026-12-17, #015 = 2026-12-31, #016 = 2027-01-01, ...).
+ * Falls back safely to maxNum + 1 only if the date is invalid or the derived
+ * number/ID collides with a different existing date.
+ */
+export function getDailyJourneyNumberForDate(dateStr, existingJourneys = []) {
+  const dailyJourneys = (existingJourneys || []).filter((j) => !j.isSpecial && !j.isSub15);
+  const maxNum = dailyJourneys.reduce((m, j) => Math.max(m, Number(j.number) || 0), 15);
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))) {
+    const startMs = Date.parse(`${FIRST_DAILY_JOURNEY_DATE}T00:00:00Z`);
+    const targetMs = Date.parse(`${dateStr}T00:00:00Z`);
+    const calendarNum = Math.round((targetMs - startMs) / 86400000) + 1;
+    if (Number.isFinite(calendarNum) && calendarNum >= 1) {
+      const candidateId = String(calendarNum).padStart(3, '0');
+      const collides = dailyJourneys.some(
+        (j) => (Number(j.number) === calendarNum || String(j.id) === candidateId) && j.dateStr !== dateStr
+      );
+      if (!collides) {
+        return { number: calendarNum, id: candidateId };
+      }
+    }
+  }
+
+  const nextNumber = maxNum + 1;
+  return { number: nextNumber, id: String(nextNumber).padStart(3, '0') };
 }
 
 /**
@@ -321,7 +358,9 @@ export function validateCandidateJourney(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) {
     errors.push('Indica uma data válida no formato AAAA-MM-DD.');
   } else {
-    const dateTaken = (existingJourneys || []).find((j) => j.dateStr === dateStr);
+    const dateTaken = (existingJourneys || []).find(
+      (j) => !j.isSpecial && !j.isSub15 && j.dateStr === dateStr
+    );
     if (dateTaken) {
       errors.push(`Já existe a Jornada #${String(dateTaken.number).padStart(3, '0')} agendada para ${dateStr}.`);
     }

@@ -30,6 +30,7 @@ import {
   DEFAULT_COOLDOWN_DAYS,
   addDaysToDateStr,
   computePromptHash,
+  getDailyJourneyNumberForDate,
   getSuggestedRouteForDate,
   getTopicCooldownMap,
   inferTopicTag,
@@ -212,7 +213,9 @@ function isSeasonalPrompt(prompt = '') {
     n.includes('natal') ||
     n.includes('consoada') ||
     n.includes('presepio') ||
-    n.includes('passagem de ano')
+    n.includes('passagem de ano') ||
+    n.includes('ano novo') ||
+    n.includes('janeiras')
   );
 }
 
@@ -540,10 +543,7 @@ async function publishQuestionToFutureDate({
     throw err;
   }
 
-  const dailyJourneys = all.filter((j) => !j.isSpecial && !j.isSub15);
-  const maxNum = dailyJourneys.reduce((m, j) => Math.max(m, Number(j.number) || 0), 15);
-  const nextNumber = maxNum + 1;
-  const id = String(nextNumber).padStart(3, '0');
+  const { number: nextNumber, id } = getDailyJourneyNumberForDate(dateStr, all);
   const routeId = getSuggestedRouteForDate(dateStr);
   const route = getRouteById(routeId);
   const newJourney = {
@@ -618,10 +618,7 @@ async function ensureTodayJourneyAutopilot(allJourneys, todayLisbonStr) {
       if (slots.length !== 7) return null;
       const chosenQuestions = slots.map(({ index: _i, fromCuratedBank: _f, ...cleanQ }) => cleanQ);
 
-      const dailyJourneys = (allJourneys || []).filter((j) => !j.isSpecial && !j.isSub15 && j.dateStr);
-      const maxNum = dailyJourneys.reduce((m, j) => Math.max(m, Number(j.number) || 0), 15);
-      const nextNum = maxNum + 1;
-      const nextId = String(nextNum).padStart(3, '0');
+      const { number: nextNum, id: nextId } = getDailyJourneyNumberForDate(todayLisbonStr, allJourneys);
       const routeId = getSuggestedRouteForDate(todayLisbonStr);
       const route = getRouteById(routeId);
       const newJourney = {
@@ -697,7 +694,7 @@ function randomCode(len = 5) {
 
 // Seed journeys into Firestore Enterprise (idempotent)
 let seededPromise = null;
-const SEED_VERSION = 26;
+const SEED_VERSION = 27;
 const DYNAMIC_PRIOR_WEIGHT = 25; // Curated anchor strong enough to avoid small-sample Lince inflation
 const MAX_SEEDED_LYNX_PER_QUESTION = 2; // Keep at most 2 deepest seeded 100 km answers per question (~84% less Lince inflation)
 const CURATED_KM_PRIOR_PERCENTILE = {
@@ -7550,9 +7547,7 @@ app.post('/api/curator/journeys', requireAuth, requireAdmin, async (req, res) =>
       });
     }
 
-    const maxNum = all.reduce((m, j) => Math.max(m, Number(j.number) || 0), 0);
-    const nextNumber = maxNum + 1;
-    const id = String(nextNumber).padStart(3, '0');
+    const { number: nextNumber, id } = getDailyJourneyNumberForDate(dateStr, all);
     const finalRouteId = routeId || getSuggestedRouteForDate(dateStr);
 
     const sanitizedQuestions = questions.map((q) => ({

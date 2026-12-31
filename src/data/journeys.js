@@ -1,4 +1,5 @@
 import { LAUNCH_WEEK_JOURNEYS } from './launchWeekJourneys.js';
+import { NEW_YEAR_2027_JOURNEY } from './newYearJourney.js';
 import { PRAIAS_SPECIAL_JOURNEY } from './praiasJourney.js';
 import { NATAL_SPECIAL_JOURNEY } from './natalJourney.js';
 import { VINHOS_SPECIAL_JOURNEY } from './vinhosJourney.js';
@@ -13,6 +14,7 @@ export { CATEGORIES };
 
 const RAW_SEED_JOURNEYS = [
   ...LAUNCH_WEEK_JOURNEYS,
+  NEW_YEAR_2027_JOURNEY,
   {
     id: '008',
     number: 8,
