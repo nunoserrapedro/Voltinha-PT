@@ -6,7 +6,29 @@
  */
 
 const GEO_VENUE_PREFIX_RE =
-  /^(?:praia fluvial|praia|rio|serra|castelo|ilha|cabo|farol|ponte|estadio|lagoa|barragem|albufeira|mosteiro|convento|palacio|santuario|parque natural|parque nacional|reserva natural|estacao|quinta)(?:\s+(?:de|da|do|dos|das))?\s+/;
+  /^(?:parque de campismo|parque campismo|parque natural|parque nacional|reserva natural|praia fluvial|festival de musica|ilhas|ilha|ilheus|ilheu|arquipelago|praias|praia|rios|rio|serras|serra|castelos|castelo|cabo|farois|farol|ponte|estadio|lagoa|barragem|albufeira|mosteiro|convento|palacio|santuario|estacao|quinta|campismo|camping|parque|festivais|festival|festas|festa|feira|romaria|discoteca|clube|club|bar|teatro|coliseu|museu|jardim|praca|largo|mercado|restaurante|tasca|cervejaria|cafe|pastelaria|hotel|pousada|termas|miradouro|cascata|grutas|gruta|dunas|duna|estuario|ria|mata|floresta|pinhal|vale|pico|monte)(?:\s+(?:de|da|do|dos|das))?\s+/;
+
+const SPONSOR_PREFIX_RE =
+  /^(?:super bock|pingo doce|meo|nos|edp|ageas|vodafone|optimus|tmn|rfm|somersby|sumol|sagres|galp|fidelidade|millennium|santander|altice|worten|fnac|continente|lidl|orbitur|inatel)\s+/;
+
+const TRAILING_VENUE_SUFFIX_RE =
+  /\s+(?:festival|fest|camping|campismo|park|parque)$/;
+
+const GENERIC_STRIPPED_RESIDUALS = new Set([
+  'arena', 'parque', 'park', 'fest', 'festival', 'rock', 'jazz', 'club', 'clube',
+  'bar', 'live', 'sound', 'music', 'summer', 'musica', 'portugal', 'norte', 'sul',
+  'centro', 'grande', 'pequeno', 'pequena', 'novo', 'nova', 'velho', 'velha',
+  'verde', 'azul', 'branco', 'branca', 'preto', 'preta', 'real', 'nacional',
+  'municipal', 'central', 'campo', 'mar', 'sol', 'rio', 'praia', 'ilha', 'ilhas',
+  'serra', 'agua', 'aguas', 'santa', 'santo', 'sao',
+]);
+
+const GENERIC_SPONSOR_RESIDUALS = new Set([
+  ...GENERIC_STRIPPED_RESIDUALS,
+  'lisboa', 'porto', 'faro', 'braga', 'coimbra', 'aveiro', 'leiria', 'evora',
+  'beja', 'guarda', 'viseu', 'setubal', 'santarem', 'braganca', 'algarve',
+  'alentejo', 'minho', 'douro', 'madeira', 'acores',
+]);
 
 export function normalizePt(raw) {
   if (typeof raw !== 'string') return '';
@@ -80,7 +102,38 @@ export function singularizePhrasePt(norm) {
 
 function stripGeoPrefix(norm) {
   const stripped = norm.replace(GEO_VENUE_PREFIX_RE, '').trim();
-  if (stripped && stripped !== norm && stripped.length >= 4) {
+  if (
+    stripped &&
+    stripped !== norm &&
+    stripped.length >= 4 &&
+    !GENERIC_STRIPPED_RESIDUALS.has(stripped)
+  ) {
+    return stripped;
+  }
+  return '';
+}
+
+function stripSponsorPrefix(norm) {
+  const stripped = norm.replace(SPONSOR_PREFIX_RE, '').trim();
+  if (
+    stripped &&
+    stripped !== norm &&
+    stripped.length >= 4 &&
+    !GENERIC_SPONSOR_RESIDUALS.has(stripped)
+  ) {
+    return stripped;
+  }
+  return '';
+}
+
+function stripTrailingVenueSuffix(norm) {
+  const stripped = norm.replace(TRAILING_VENUE_SUFFIX_RE, '').trim();
+  if (
+    stripped &&
+    stripped !== norm &&
+    stripped.length >= 4 &&
+    !GENERIC_STRIPPED_RESIDUALS.has(stripped)
+  ) {
     return stripped;
   }
   return '';
@@ -194,11 +247,36 @@ function expandNormalizedVariants(rawText) {
     const sing = singularizePhrasePt(norm);
     if (sing) set.add(sing);
 
+    const addWithSingular = (candidate) => {
+      if (!candidate) return;
+      set.add(candidate);
+      const s = singularizePhrasePt(candidate);
+      if (s) set.add(s);
+    };
+
     const noGeo = stripGeoPrefix(norm);
     if (noGeo) {
-      set.add(noGeo);
-      const noGeoSing = singularizePhrasePt(noGeo);
-      if (noGeoSing) set.add(noGeoSing);
+      addWithSingular(noGeo);
+      const noGeoSponsor = stripSponsorPrefix(noGeo);
+      if (noGeoSponsor) addWithSingular(noGeoSponsor);
+      const noGeoSuffix = stripTrailingVenueSuffix(noGeo);
+      if (noGeoSuffix) addWithSingular(noGeoSuffix);
+    }
+
+    const noSponsor = stripSponsorPrefix(norm);
+    if (noSponsor) {
+      addWithSingular(noSponsor);
+      const noSponsorGeo = stripGeoPrefix(noSponsor);
+      if (noSponsorGeo) addWithSingular(noSponsorGeo);
+      const noSponsorSuffix = stripTrailingVenueSuffix(noSponsor);
+      if (noSponsorSuffix) addWithSingular(noSponsorSuffix);
+    }
+
+    const noSuffix = stripTrailingVenueSuffix(norm);
+    if (noSuffix) {
+      addWithSingular(noSuffix);
+      const noSuffixSponsor = stripSponsorPrefix(noSuffix);
+      if (noSuffixSponsor) addWithSingular(noSuffixSponsor);
     }
 
     const noConn = stripConnectors(norm);
@@ -268,13 +346,26 @@ export function matchAnswer(question, rawInput, options = {}) {
   }
 
   const inputVariants = Array.from(expandNormalizedVariants(rawInput));
+  const inputCompacts = new Set(
+    inputVariants.map((v) => v.replace(/\s+/g, '')).filter((c) => c.length >= 6)
+  );
   const answers = question.answers || [];
 
-  // 1. Exact canonical, alias, geo-prefix, singular/plural, or connector-normalized match
+  // 1. Exact canonical, alias, geo/venue/sponsor prefix, singular/plural, connector, or compound space-collapsed match
   for (const ans of answers) {
     const forms = getAllForms(ans);
     if (inputVariants.some((v) => forms.includes(v))) {
       return { status: 'matched', answer: ans };
+    }
+    if (inputCompacts.size > 0) {
+      if (
+        forms.some((f) => {
+          const compact = f.replace(/\s+/g, '');
+          return compact.length >= 6 && inputCompacts.has(compact);
+        })
+      ) {
+        return { status: 'matched', answer: ans };
+      }
     }
   }
 
@@ -486,9 +577,14 @@ export function matchAnswer(question, rawInput, options = {}) {
         : 2;
     const candidates = [];
     const seen = new Set();
-    const checkInputs = [norm];
+    const checkInputSet = new Set([norm]);
     const noGeoInput = stripGeoPrefix(norm);
-    if (noGeoInput && noGeoInput.length >= 4) checkInputs.push(noGeoInput);
+    if (noGeoInput && noGeoInput.length >= 4) checkInputSet.add(noGeoInput);
+    const noSponsorInput = stripSponsorPrefix(norm);
+    if (noSponsorInput && noSponsorInput.length >= 4) checkInputSet.add(noSponsorInput);
+    const noSuffixInput = stripTrailingVenueSuffix(norm);
+    if (noSuffixInput && noSuffixInput.length >= 4) checkInputSet.add(noSuffixInput);
+    const checkInputs = Array.from(checkInputSet);
     const inputPhonetics = relaxedSpelling ? checkInputs.map(phoneticPt).filter((p) => p.length >= 3) : [];
 
     for (const ans of answers) {
@@ -496,12 +592,23 @@ export function matchAnswer(question, rawInput, options = {}) {
       let bestFirstMatch = false;
       const forms = getAllForms(ans);
       for (const probe of checkInputs) {
+        const probeMaxDist = relaxedSpelling
+          ? probe.length <= 5
+            ? 1
+            : probe.length <= 9
+              ? 2
+              : 3
+          : probe.length <= 6
+            ? 1
+            : 2;
+        const allowDifferentFirst =
+          relaxedSpelling || probe.length >= 7 || (probe.length === 6 && probeMaxDist === 1);
         for (const form of forms) {
-          if (Math.abs(form.length - probe.length) > maxDist) continue;
+          if (Math.abs(form.length - probe.length) > probeMaxDist) continue;
           if (form.length < 4) continue;
           const dist = levenshtein(probe, form);
-          if (dist > 0 && dist <= maxDist && dist < bestDist) {
-            if (relaxedSpelling || form[0] === probe[0] || dist === 1 || probe.length >= 7) {
+          if (dist > 0 && dist <= probeMaxDist && dist < bestDist) {
+            if (form[0] === probe[0] || (allowDifferentFirst && dist === 1) || (probe.length >= 7 && dist <= probeMaxDist)) {
               bestDist = dist;
               bestFirstMatch = form[0] === probe[0];
             }

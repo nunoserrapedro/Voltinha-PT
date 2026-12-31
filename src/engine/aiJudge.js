@@ -34,7 +34,7 @@ async function getVertexAccessToken() {
 
 async function fetchWikiContext(query, lang = 'pt') {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
+  const timer = setTimeout(() => controller.abort(), 2400);
   try {
     const url = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       query
@@ -57,6 +57,120 @@ async function fetchWikiContext(query, lang = 'pt') {
   }
 }
 
+/**
+ * Resilient JSON parser for LLM judge outputs.
+ * Handles clean JSON, ```json fences, prose-wrapped objects, and truncated JSON responses.
+ */
+export function safeParseJudgeJson(rawText) {
+  const str = String(rawText || '').trim();
+  if (!str) return null;
+
+  const stripped = str
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  // 1. Direct parse
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    // continue
+  }
+
+  // 2. Extract outermost {...} block
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(stripped.slice(start, end + 1));
+    } catch {
+      // continue
+    }
+  }
+
+  // 3. Truncated JSON recovery (e.g., cut off mid-reason string)
+  const validMatch = stripped.match(/"valid"\s*:\s*(true|false)/i);
+  if (!validMatch) return null;
+  const valid = validMatch[1].toLowerCase() === 'true';
+  const canonMatch = stripped.match(/"canonicalName"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/);
+  const kmMatch = stripped.match(/"km"\s*:\s*(55|75|100)/);
+  const confMatch = stripped.match(/"confidence"\s*:\s*"(high|low)"/i);
+  const reasonMatch = stripped.match(/"reason"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/);
+  return {
+    valid,
+    canonicalName: canonMatch ? canonMatch[1] : '',
+    km: kmMatch ? Number(kmMatch[1]) : 75,
+    confidence: confMatch ? confMatch[1].toLowerCase() : 'high',
+    reason: reasonMatch ? reasonMatch[1] : '',
+  };
+}
+
+async function callVertexJudge({
+  token,
+  systemPrompt,
+  userPrompt,
+  temperature = 0.05,
+  maxOutputTokens = 512,
+  timeoutMs = 5500,
+  useGoogleSearch = false,
+  tag = 'aiJudge',
+}) {
+  const endpoint = getVertexEndpoint();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const generationConfig = {
+    temperature,
+    maxOutputTokens,
+    thinkingConfig: { thinkingBudget: 0 },
+  };
+  if (!useGoogleSearch) {
+    generationConfig.responseMimeType = 'application/json';
+  }
+
+  const body = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+    generationConfig,
+  };
+  if (useGoogleSearch) {
+    body.tools = [{ googleSearch: {} }];
+  }
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '');
+      console.warn(`[${tag}] Vertex HTTP ${res.status} (search=${useGoogleSearch}): ${errTxt.slice(0, 180)}`);
+      return { ok: false, status: res.status, error: `Vertex HTTP ${res.status}` };
+    }
+
+    const data = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const rawText = parts.map((p) => p?.text || '').join('\n').trim();
+    const parsed = safeParseJudgeJson(rawText);
+    if (!parsed || typeof parsed.valid !== 'boolean') {
+      console.warn(`[${tag}] Unparseable JSON (search=${useGoogleSearch}): ${rawText.slice(0, 180)}`);
+      return { ok: false, error: 'Invalid JSON output' };
+    }
+    return { ok: true, parsed };
+  } catch (err) {
+    console.warn(`[${tag}] error (search=${useGoogleSearch}):`, err?.message || err);
+    return { ok: false, error: err?.message || 'Vertex request failed' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function judgeAnswerWithAI({
   prompt,
   ruleNote = '',
@@ -70,13 +184,16 @@ export async function judgeAnswerWithAI({
     return { evaluated: false, valid: false, reason: 'Texto inválido.' };
   }
 
-  // 1. Gather fast factual grounding from Wikipedia (PT first, EN fallback)
+  // 1. Gather fast factual grounding from Wikipedia (PT direct, PT+Portugal fallback, EN fallback)
   let wikiNotes = await fetchWikiContext(cleanText, 'pt');
+  if (!wikiNotes) {
+    wikiNotes = await fetchWikiContext(`${cleanText} Portugal`, 'pt');
+  }
   if (!wikiNotes) {
     wikiNotes = await fetchWikiContext(cleanText, 'en');
   }
 
-  // 2. Call Vertex AI Gemini Flash
+  // 2. Call Vertex AI Gemini Flash (grounded with Google Search first so real Portuguese local venues/campsites/artists without Wikipedia pages are verified!)
   let token = '';
   try {
     token = await getVertexAccessToken();
@@ -87,17 +204,15 @@ export async function judgeAnswerWithAI({
     return { evaluated: false, valid: false, reason: 'No Vertex token' };
   }
 
-  const endpoint = getVertexEndpoint();
-
   const systemPrompt = [
     'És o Juiz Oficial do jogo português de cultura geral Voltinha (semelhante ao Pointless / Boreen).',
-    'A tua tarefa é decidir com RIGOR FACTUAL se a resposta submetida por um jogador é 100% válida para a pergunta e regra indicadas.',
+    'A tua tarefa é decidir com RIGOR FACTUAL (usando Pesquisa Google quando disponível) se a resposta submetida por um jogador é válida para a pergunta e regra indicadas.',
     'REGRAS ESTRITAS:',
-    '1. Só aproves (valid: true) se tiveres certeza factual absoluta de que a resposta cumpre a pergunta E a nota de regra.',
-    '2. Rejeita (valid: false) respostas vagas/genéricas demais (ex.: "Bacalhau" quando se pede um prato específico, "João" sem número de rei), categorias erradas, nomes inventados, insultos ou frases irrelevantes.',
+    '1. Aprova (valid: true) se a entidade/resposta for factualmente real em Portugal/no tema e cumprir a pergunta E a nota de regra — incluindo nomes populares/curtos sem prefixo comercial ou genérico (ex.: "Cepo Verde" para "Parque de Campismo Cepo Verde", "Marés Vivas" para "MEO Marés Vivas", "Cool Jazz" para "Ageas Cooljazz", "Dina" para a cantora portuguesa de pop/música popular).',
+    '2. Rejeita (valid: false) respostas vagas/genéricas demais (ex.: "Bacalhau" quando se pede um prato específico, "João" sem número de rei), categorias claramente erradas, nomes inventados, insultos ou frases irrelevantes.',
     '3. Se for válida, devolve o nome canónico bem escrito em Português Europeu (pt-PT) em canonicalName.',
-    '4. Atribui km de raridade com rigor extremo: 55 (conhecida/comum), 75 (rara / ótima resposta de especialista — PADRÃO para respostas difíceis como Esmoriz ou Beşiktaş), ou 100 EXCLUSIVAMENTE para respostas lendárias de "1 em 200 pessoas em Portugal em 30 segundos" (ex.: Tractor SC no Irão treinado pelo Toni, uma aldeia <1500 hab. ou facto histórico muito obscuro). Na dúvida, devolve SEMPRE 75.',
-    '5. Responde APENAS em JSON válido com os campos: {"valid": boolean, "canonicalName": string, "km": 55|75|100, "reason": string (curto, pt-PT)}.',
+    '4. Atribui km de raridade com rigor extremo: 55 (conhecida/comum), 75 (rara / ótima resposta de especialista — PADRÃO para respostas difíceis como Esmoriz, Dina ou Cepo Verde), ou 100 EXCLUSIVAMENTE para respostas lendárias de "1 em 200 pessoas em Portugal em 30 segundos" (ex.: Tractor SC no Irão treinado pelo Toni, uma aldeia <1500 hab. ou facto histórico muito obscuro). Na dúvida, devolve SEMPRE 75.',
+    '5. Responde APENAS com um único objeto JSON válido (sem texto antes nem depois): {"valid": boolean, "canonicalName": string, "km": 55|75|100, "reason": string (curto, pt-PT)}.',
   ].join('\n');
 
   const userPrompt = [
@@ -107,66 +222,59 @@ export async function judgeAnswerWithAI({
     ruleNote ? `Regra: ${ruleNote}` : '',
     existingSample.length > 0 ? `Exemplos já aceites: ${existingSample.slice(0, 12).join(', ')}` : '',
     `Resposta do jogador: "${cleanText}"`,
-    wikiNotes ? `Contexto Wikipédia:\n${wikiNotes}` : 'Contexto Wikipédia: (nenhum resultado direto)',
+    wikiNotes ? `Contexto Wikipédia:\n${wikiNotes}` : 'Contexto Wikipédia: (nenhum resultado direto — verifica via pesquisa web se existe em Portugal)',
   ]
     .filter(Boolean)
     .join('\n');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6500);
+  // Prefer live Google Search grounding on appeals so local campsites, artists, venues, etc. are verified accurately
+  let res = await callVertexJudge({
+    token,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.1,
+    maxOutputTokens: 512,
+    timeoutMs: 9000,
+    useGoogleSearch: true,
+    tag: 'aiJudge/appeal',
+  });
 
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 220,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
+  if (!res.ok) {
+    res = await callVertexJudge({
+      token,
+      systemPrompt,
+      userPrompt,
+      temperature: 0.1,
+      maxOutputTokens: 512,
+      timeoutMs: 6500,
+      useGoogleSearch: false,
+      tag: 'aiJudge/appeal-fallback',
     });
-
-    if (!res.ok) {
-      const errTxt = await res.text().catch(() => '');
-      console.warn(`[aiJudge] Vertex HTTP ${res.status}: ${errTxt.slice(0, 180)}`);
-      return { evaluated: false, valid: false, reason: `Vertex HTTP ${res.status}: ${errTxt.slice(0, 120)}` };
-    }
-
-    const data = await res.json();
-    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawJson);
-    const valid = Boolean(parsed?.valid);
-    const km = [55, 75, 100].includes(Number(parsed?.km)) ? Number(parsed.km) : 75;
-    const canonicalName = String(parsed?.canonicalName || cleanText).trim().slice(0, 64);
-    const reason = String(parsed?.reason || '').trim().slice(0, 160);
-
-    return {
-      evaluated: true,
-      valid,
-      canonicalName: canonicalName || cleanText,
-      km,
-      reason,
-    };
-  } catch (err) {
-    return { evaluated: false, valid: false, reason: err.message || 'AI judge timeout' };
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (!res.ok) {
+    return { evaluated: false, valid: false, reason: res.error || 'AI judge unavailable' };
+  }
+
+  const parsed = res.parsed;
+  const valid = Boolean(parsed?.valid);
+  const km = [55, 75, 100].includes(Number(parsed?.km)) ? Number(parsed.km) : 75;
+  const canonicalName = String(parsed?.canonicalName || cleanText).trim().slice(0, 64);
+  const reason = String(parsed?.reason || '').trim().slice(0, 160);
+
+  return {
+    evaluated: true,
+    valid,
+    canonicalName: canonicalName || cleanText,
+    km,
+    reason,
+  };
 }
 
 const bombAiCache = new Map();
 
 /**
- * Turbo live AI judge for Bomba Voltinha (~400-700ms, 2.5s hard timeout).
+ * Turbo live AI judge for Bomba Voltinha (~400-700ms, 3.5s hard timeout).
  * Skips Wikipedia lookup for speed and caches results in memory so repeated
  * answers resolve in 0ms.
  */
@@ -196,12 +304,10 @@ export async function judgeBombAnswerFast({
   }
   if (!token) return { evaluated: false, valid: false };
 
-  const endpoint = getVertexEndpoint();
-
   const systemPrompt = [
     'És o juiz ultrarrápido do jogo português Bomba Voltinha.',
     'Decide se a resposta do jogador é factualmente válida para a pergunta e regra.',
-    'Sê justo com pequenos erros ortográficos ou nomes populares (ex: "nike", "cr7", "stranger things", "crumbl"), mas rejeita respostas inventadas, vagas demais, erradas ou insultos.',
+    'Sê justo com pequenos erros ortográficos ou nomes populares (ex: "nike", "cr7", "stranger things", "crumbl", "mares vivas", "cool jazz"), mas rejeita respostas inventadas, vagas demais, erradas ou insultos.',
     'Responde APENAS JSON: {"valid": boolean, "canonicalName": string, "km": 55|75|100}.',
   ].join('\n');
 
@@ -216,64 +322,45 @@ export async function judgeBombAnswerFast({
     .filter(Boolean)
     .join('\n');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const res = await callVertexJudge({
+    token,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.05,
+    maxOutputTokens: 256,
+    timeoutMs: 3500,
+    useGoogleSearch: false,
+    tag: 'aiJudge/bomb',
+  });
 
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.05,
-          maxOutputTokens: 110,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
-    });
-
-    if (!res.ok) {
-      const errTxt = await res.text().catch(() => '');
-      console.warn(`[aiJudge/bomb] Vertex HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
-      return { evaluated: false, valid: false };
-    }
-    const data = await res.json();
-    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawJson);
-    const result = {
-      evaluated: true,
-      valid: Boolean(parsed?.valid),
-      canonicalName: String(parsed?.canonicalName || cleanText).trim().slice(0, 56) || cleanText,
-      km: [55, 75, 100].includes(Number(parsed?.km)) ? Number(parsed.km) : 75,
-    };
-
-    if (bombAiCache.size > 1000) {
-      const firstKey = bombAiCache.keys().next().value;
-      if (firstKey) bombAiCache.delete(firstKey);
-    }
-    bombAiCache.set(cacheKey, result);
-    return result;
-  } catch {
+  if (!res.ok) {
     return { evaluated: false, valid: false };
-  } finally {
-    clearTimeout(timer);
   }
+
+  const parsed = res.parsed;
+  const result = {
+    evaluated: true,
+    valid: Boolean(parsed?.valid),
+    canonicalName: String(parsed?.canonicalName || cleanText).trim().slice(0, 56) || cleanText,
+    km: [55, 75, 100].includes(Number(parsed?.km)) ? Number(parsed.km) : 75,
+  };
+
+  if (bombAiCache.size > 1000) {
+    const firstKey = bombAiCache.keys().next().value;
+    if (firstKey) bombAiCache.delete(firstKey);
+  }
+  bombAiCache.set(cacheKey, result);
+  return result;
 }
 
 const dailyAiCache = new Map();
 
 /**
  * Live AI Judge fallback for the Daily Game (POST /api/journeys/:id/check).
- * Runs automatically on local `no_match` (~450-800ms, 3.8s hard timeout, cached in memory)
- * so genuinely valid rare Portuguese answers (or minor preposition/spelling variants)
- * are accepted immediately without forcing a manual appeal under a 30s clock.
+ * Step 1: Fast structured Vertex AI call (~500-900ms, 5.5s timeout, 512 tokens — never truncates JSON).
+ * Step 2: Automatic Google Search grounded verification whenever Step 1 is uncertain (confidence: "low")
+ *         or errored, so real niche Portuguese entities (e.g. local camping parks like "Cepo Verde",
+ *         regional artists, villages, clubs, venues) are verified accurately on the live web.
  */
 export async function judgeDailyAnswerLive({
   prompt,
@@ -301,17 +388,16 @@ export async function judgeDailyAnswerLive({
   }
   if (!token) return { evaluated: false, valid: false };
 
-  const endpoint = getVertexEndpoint();
-
   const systemPrompt = [
     'És o Juiz Oficial em tempo real do jogo diário português Voltinha (cultura geral e Portugal, estilo Pointless).',
-    'Decide com RIGOR FACTUAL se a resposta do jogador é 100% válida para a pergunta e regra indicadas.',
+    'Decide com RIGOR FACTUAL se a resposta do jogador é válida para a pergunta e regra indicadas.',
     'REGRAS:',
-    '1. Aprova (valid: true) se for factualmente correta e cumprir a pergunta E a regra, mesmo sendo rara/obscura (ex: fármaco da Bial "Zebinix", cientista "Abade Correia da Serra", clube histórico "Hóquei Clube de Sintra", gíria portuguesa "Rasco").',
-    '2. Aceita pequenos deslizes de preposição, acento ou ortografia (ex: "Póvoa do Lanhoso" -> canonicalName "Póvoa de Lanhoso").',
+    '1. Aprova (valid: true) se for factualmente correta e cumprir a pergunta E a regra, mesmo sendo rara/local/obscura (ex.: parque de campismo "Cepo Verde", cantora portuguesa "Dina", festival "Marés Vivas" / "Cool Jazz", fármaco da Bial "Zebinix", cientista "Abade Correia da Serra", clube histórico "Hóquei Clube de Sintra", gíria portuguesa "Rasco").',
+    '2. Aceita nomes populares sem prefixo comercial/genérico (ex.: "Cepo Verde" -> "Parque de Campismo Cepo Verde", "Marés Vivas" -> "MEO Marés Vivas") e pequenos deslizes de preposição, acento ou ortografia (ex.: "Póvoa do Lanhoso" -> "Póvoa de Lanhoso").',
     '3. Rejeita (valid: false) respostas vagas/genéricas demais, categorias erradas, nomes inventados, insultos ou frases irrelevantes.',
-    '4. Devolve canonicalName bem escrito em Português Europeu (pt-PT) e km de raridade com rigor extremo: 55 (conhecida/comum), 75 (rara / ótima resposta de especialista — PADRÃO para respostas difíceis como Esmoriz ou Beşiktaş), ou 100 EXCLUSIVAMENTE para respostas lendárias de "1 em 200 pessoas em Portugal em 30 segundos" (ex.: Tractor SC no Irão treinado pelo Toni, uma aldeia <1500 hab. ou facto histórico muito obscuro). Na dúvida, devolve SEMPRE 75.',
-    '5. Responde APENAS JSON válido: {"valid": boolean, "canonicalName": string, "km": 55|75|100, "reason": string}.',
+    '4. IMPORTANTE: Se devolves valid: false APENAS porque não tens a certeza se esse nome local/específico existe em Portugal (ex.: um parque de campismo, restaurante, praia, aldeia, clube, discoteca, cantor ou marca específica que parece plausível), define "confidence": "low" para acionarmos verificação web. Usa "confidence": "high" quando tens certeza absoluta.',
+    '5. Devolve canonicalName bem escrito em Português Europeu (pt-PT) e km de raridade com rigor extremo: 55 (conhecida/comum), 75 (rara / ótima resposta de especialista — PADRÃO para respostas difíceis), ou 100 EXCLUSIVAMENTE para respostas lendárias de "1 em 200 pessoas em Portugal em 30 segundos". Na dúvida, devolve SEMPRE 75.',
+    '6. Responde APENAS com um único objeto JSON válido: {"valid": boolean, "confidence": "high"|"low", "canonicalName": string, "km": 55|75|100, "reason": string}.',
   ].join('\n');
 
   const userPrompt = [
@@ -325,58 +411,61 @@ export async function judgeDailyAnswerLive({
     .filter(Boolean)
     .join('\n');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3800);
+  // Pass 1: Fast structured evaluation
+  let res = await callVertexJudge({
+    token,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.05,
+    maxOutputTokens: 512,
+    timeoutMs: 5500,
+    useGoogleSearch: false,
+    tag: 'aiJudge/daily',
+  });
 
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.05,
-          maxOutputTokens: 150,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
+  // Pass 2: If Pass 1 failed OR rejected with low confidence (plausible local Portuguese entity), verify with live Google Search
+  const needsSearchVerification =
+    !res.ok || (!res.parsed?.valid && String(res.parsed?.confidence || '').toLowerCase() === 'low');
+
+  if (needsSearchVerification) {
+    const searchPrompt = [
+      userPrompt,
+      'Verifica na Pesquisa Google se esta resposta corresponde a uma entidade/lugar/pessoa real em Portugal (ou no tema da pergunta) que cumpra a regra.',
+    ].join('\n');
+    const grounded = await callVertexJudge({
+      token,
+      systemPrompt,
+      userPrompt: searchPrompt,
+      temperature: 0.05,
+      maxOutputTokens: 512,
+      timeoutMs: 6500,
+      useGoogleSearch: true,
+      tag: 'aiJudge/daily-search',
     });
-
-    if (!res.ok) {
-      const errTxt = await res.text().catch(() => '');
-      console.warn(`[aiJudge/daily] Vertex HTTP ${res.status}: ${errTxt.slice(0, 140)}`);
-      return { evaluated: false, valid: false };
+    if (grounded.ok) {
+      res = grounded;
     }
-
-    const data = await res.json();
-    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawJson);
-    const result = {
-      evaluated: true,
-      valid: Boolean(parsed?.valid),
-      canonicalName: String(parsed?.canonicalName || cleanText).trim().slice(0, 64) || cleanText,
-      km: [55, 75, 100].includes(Number(parsed?.km)) ? Number(parsed.km) : 75,
-      reason: String(parsed?.reason || '').trim().slice(0, 140),
-    };
-
-    if (dailyAiCache.size > 1500) {
-      const firstKey = dailyAiCache.keys().next().value;
-      if (firstKey) dailyAiCache.delete(firstKey);
-    }
-    dailyAiCache.set(cacheKey, result);
-    return result;
-  } catch (err) {
-    console.warn('[aiJudge/daily] error:', err?.message || err);
-    return { evaluated: false, valid: false };
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (!res.ok) {
+    return { evaluated: false, valid: false };
+  }
+
+  const parsed = res.parsed;
+  const result = {
+    evaluated: true,
+    valid: Boolean(parsed?.valid),
+    canonicalName: String(parsed?.canonicalName || cleanText).trim().slice(0, 64) || cleanText,
+    km: [55, 75, 100].includes(Number(parsed?.km)) ? Number(parsed.km) : 75,
+    reason: String(parsed?.reason || '').trim().slice(0, 140),
+  };
+
+  if (dailyAiCache.size > 1500) {
+    const firstKey = dailyAiCache.keys().next().value;
+    if (firstKey) dailyAiCache.delete(firstKey);
+  }
+  dailyAiCache.set(cacheKey, result);
+  return result;
 }
 
 const VALID_CALIBRATED_KM = [10, 25, 40, 55, 75, 100];
@@ -576,15 +665,15 @@ export async function generateCalibratedAnswersForSuggestion({
     'Quando um administrador aprova uma sugestão de pergunta da comunidade, preparas a lista calibrada de respostas em Português Europeu (pt-PT).',
     'REGRAS OBRIGATÓRIAS:',
     '1. RIGOR FACTUAL ABSOLUTO: inclui APENAS respostas 100% reais, verificáveis e que cumpram rigorosamente a pergunta e a regra. Nunca inventes nomes.',
-    '2. PRESERVA OS EXEMPLOS VÁLIDOS do utilizador (limpando prefixos como "Comuns:", "Raras:" e movendo variantes entre parênteses como "(ou SIS Sachs)" para aliases) e expande para um total de 24 a 38 respostas reais bem escolhidas.',
+    '2. PRESERVA OS EXEMPLOS VÁLIDOS do utilizador (limpando prefixos como "Comuns:", "Raras:" e movendo variantes entre parênteses como "(ou SIS Sachs)" para aliases) e expande para um total de 32 a 48 respostas reais bem escolhidas, cobrindo diversas regiões de Portugal (Norte, Centro, Lisboa, Alentejo, Algarve, Madeira e Açores) quando aplicável.',
     '3. ESCALA DE RARIDADE (Opção A — calibração rigorosa para jogadores em Portugal com 30s):',
-    '   - 10 km (Pardal): 4 a 6 respostas mais óbvias que toda a gente diz primeiro.',
-    '   - 25 km (Ouriço): 5 a 7 respostas muito conhecidas.',
-    '   - 40 km (Raposa): 5 a 7 respostas intermédias sólidas.',
-    '   - 55 km (Lebre): 4 a 6 respostas exigentes/nicho.',
-    '   - 75 km (Lontra): 4 a 8 respostas raras de especialista.',
+    '   - 10 km (Pardal): 5 a 7 respostas mais óbvias que toda a gente diz primeiro.',
+    '   - 25 km (Ouriço): 6 a 9 respostas muito conhecidas.',
+    '   - 40 km (Raposa): 6 a 9 respostas intermédias sólidas.',
+    '   - 55 km (Lebre): 6 a 9 respostas exigentes/nicho.',
+    '   - 75 km (Lontra): 6 a 10 respostas raras de especialista.',
     '   - 100 km (Lince-ibérico): EXATAMENTE 2 respostas raríssimas ("1 em 200 pessoas em Portugal em 30s"). NUNCA mais do que 2 respostas de 100 km!',
-    '4. ALIASES: inclui alcunhas, formas curtas ou grafias alternativas naturais em pt-PT (ex.: "Lux Frágil" -> aliases ["Lux", "Frágil"]).',
+    '4. ALIASES: inclui SEMPRE alcunhas, formas curtas sem prefixo genérico/patrocinador e grafias alternativas naturais em pt-PT (ex.: "Lux Frágil" -> ["Lux", "Frágil"]; "Parque de Campismo Cepo Verde" -> ["Cepo Verde", "Camping Cepo Verde"]; "MEO Marés Vivas" -> ["Marés Vivas"]).',
     '5. ENUNCIADO E REGRA: devolve `calibratedPrompt` limpo em pt-PT (mantendo a ideia original) e `calibratedRuleNote` curto e claro em pt-PT (essencial para orientar os jogadores e o Juiz IA).',
     '6. Responde APENAS em JSON válido com o formato exato:',
     '{"calibratedPrompt": string, "calibratedRuleNote": string, "answers": [{"name": string, "km": 10|25|40|55|75|100, "aliases": string[]}]}',
@@ -598,7 +687,7 @@ export async function generateCalibratedAnswersForSuggestion({
   ].join('\n\n');
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), 24000);
 
   try {
     const res = await fetch(endpoint, {
@@ -613,7 +702,7 @@ export async function generateCalibratedAnswersForSuggestion({
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 3200,
+          maxOutputTokens: 4500,
           responseMimeType: 'application/json',
           thinkingConfig: { thinkingBudget: 0 },
         },
@@ -632,7 +721,7 @@ export async function generateCalibratedAnswersForSuggestion({
 
     const data = await res.json();
     const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawJson);
+    const parsed = safeParseJudgeJson(rawJson);
     const calibratedAnswers = sanitizeCalibratedAnswers(parsed?.answers || [], MAX_SUGGESTION_SEEDED_LYNX);
 
     if (calibratedAnswers.length < 5) {

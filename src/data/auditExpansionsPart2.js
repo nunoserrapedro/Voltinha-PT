@@ -821,7 +821,6 @@ export const EXPANSIONS_PART_2 = {
       { name: 'SonicBlast', aliases: ['sonic blast'], km: 75 },
       { name: 'Vagos Metal Fest', aliases: ['vagos'], km: 55 },
       { name: 'Evil Live', km: 55 },
-      { name: 'EDP Cool Jazz', aliases: ['cool jazz', 'ageas cooljazz'], km: 40 },
       { name: 'Somersby Out Jazz', aliases: ['out jazz'], km: 55 },
       { name: 'Festival da Canção', aliases: ['festival da cancao'], km: 25 },
       { name: 'Queima das Fitas', km: 25 },

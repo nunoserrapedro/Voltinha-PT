@@ -15,7 +15,7 @@ import {
   Waves,
   Zap,
 } from 'lucide-react';
-import { ANIMALS, ANIMAL_BY_ID, NO_MATCH_ANIMAL } from '../data/animals.js';
+import { ANIMALS, ANIMAL_BY_ID, NO_MATCH_ANIMAL, getAnimalForKm } from '../data/animals.js';
 import { FaunaIcon } from './VoltinhaArt.jsx';
 import { apiFetch } from '../firebase.js';
 import { playChime, playSoftReject } from '../utils/sound.js';
@@ -220,6 +220,7 @@ export default function PlayView({
   );
   const [input, setInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [appealing, setAppealing] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [lastRejectedText, setLastRejectedText] = useState('');
   const [appealStatus, setAppealStatus] = useState('');
@@ -307,6 +308,7 @@ export default function PlayView({
     setFeedback(null);
     setInput('');
     setSubmitting(false);
+    setAppealing(false);
     setTimeLeft(questionSeconds);
   }, [journey?.id, existingRun?.completedAt, isArchivePlay, activeChallenge?.code]);
 
@@ -335,13 +337,15 @@ export default function PlayView({
     setTimeLeft(Math.max(0, Number(((deadlineMs - Date.now()) / 1000).toFixed(2))));
   }, [phase, timerEnabled, journey?.id, qIndex, questionSeconds]);
 
-  // Pause wall-clock ONLY during active server/AI Judge validation so honest players aren't penalized
+  const isValidating = submitting || appealing;
+
+  // Pause wall-clock ONLY during active server/AI Judge validation or appeal so honest players aren't penalized
   useEffect(() => {
     if (phase !== 'playing' || !timerEnabled || !deadlineRef.current) {
       submitPauseStartRef.current = null;
       return;
     }
-    if (submitting) {
+    if (isValidating) {
       if (!submitPauseStartRef.current) {
         submitPauseStartRef.current = Date.now();
       }
@@ -353,11 +357,11 @@ export default function PlayView({
         saveQuestionDeadline(journey.id, qIndex, deadlineRef.current);
       }
     }
-  }, [submitting, phase, timerEnabled, journey?.id, qIndex]);
+  }, [isValidating, phase, timerEnabled, journey?.id, qIndex]);
 
   // Wall-clock countdown: keeps ticking even when the user switches tabs/apps to Google
   useEffect(() => {
-    if (phase !== 'playing' || !timerEnabled || submitting || !journey?.id) return undefined;
+    if (phase !== 'playing' || !timerEnabled || isValidating || !journey?.id) return undefined;
 
     const tick = () => {
       if (!deadlineRef.current) return;
@@ -393,7 +397,7 @@ export default function PlayView({
         window.removeEventListener('focus', onResume);
       }
     };
-  }, [phase, timerEnabled, submitting, journey?.id, qIndex]);
+  }, [phase, timerEnabled, isValidating, journey?.id, qIndex]);
 
   useEffect(() => {
     const active = phase === 'playing' || phase === 'reveal_q';
@@ -551,6 +555,7 @@ export default function PlayView({
     try {
       const res = await apiFetch(`/api/journeys/${journey.id}/check`, {
         method: 'POST',
+        timeoutMs: 16000,
         body: JSON.stringify({ questionIndex: qIndex, answer: guess }),
       });
 
@@ -743,11 +748,13 @@ export default function PlayView({
 
   async function handleAppeal(textToAppeal, qIdxOverride = qIndex) {
     const clean = String(textToAppeal || '').trim();
-    if (!clean) return;
+    if (!clean || appealing) return;
+    setAppealing(true);
     setAppealStatus('🤖 A verificar com o Juiz IA…');
     try {
       const res = await apiFetch('/api/appeals', {
         method: 'POST',
+        timeoutMs: 16000,
         body: JSON.stringify({
           journeyId: journey.id,
           questionIndex: qIdxOverride,
@@ -755,11 +762,64 @@ export default function PlayView({
         }),
       });
       setAppealStatus(res.message || 'Pedido enviado para curadoria!');
-      if (res.instantApproved && phase === 'playing' && qIdxOverride === qIndex) {
-        submitGuess(res.answer?.name || clean);
+      if (res.instantApproved) {
+        const targetQ = journey?.questions?.[qIdxOverride] || currentQuestion;
+        const awardedKm = Number(res.km ?? res.answer?.km) || 75;
+        const awardedCanonical = res.canonicalName || res.answer?.name || clean;
+        const awardedAnimal = res.animal || getAnimalForKm(awardedKm);
+        const record = {
+          questionIndex: qIdxOverride,
+          category: targetQ?.category || '',
+          prompt: targetQ?.prompt || '',
+          answerText: clean,
+          canonicalName: awardedCanonical,
+          km: awardedKm,
+          kmSeal: res.kmSeal || null,
+          animalId: awardedAnimal.id,
+          matched: true,
+        };
+
+        playChime(awardedKm, soundEnabled);
+        setAnswers((prev) => upsertAnswerRecord(prev, record));
+
+        if (qIdxOverride === qIndex && (phase === 'playing' || phase === 'reveal_q')) {
+          setCurrentReveal({
+            matched: true,
+            animal: awardedAnimal,
+            km: awardedKm,
+            canonicalName: awardedCanonical,
+            otherCount: res.otherCount || 0,
+            percent: res.percent ?? null,
+            totalPlayers: res.totalPlayers || 0,
+          });
+          setInput('');
+          setFeedback(null);
+          setLastRejectedText('');
+          setPhase('reveal_q');
+
+          if (awardedKm >= 100) {
+            const todayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Lisbon' });
+            let alreadyPoppedToday = false;
+            try {
+              alreadyPoppedToday = localStorage.getItem('voltinha_first_lynx_date_v1') === todayKey;
+            } catch {}
+            const alreadyHadLynxInRun = answers.some((a) => a?.matched && a.km >= 100);
+            if (!alreadyPoppedToday && !alreadyHadLynxInRun) {
+              try {
+                localStorage.setItem('voltinha_first_lynx_date_v1', todayKey);
+              } catch {}
+              const cat = targetQ?.category || '';
+              setTimeout(() => {
+                setLynxModalData({ category: cat });
+              }, 550);
+            }
+          }
+        }
       }
     } catch (err) {
       setAppealStatus(err.message);
+    } finally {
+      setAppealing(false);
     }
   }
 
@@ -1115,7 +1175,7 @@ export default function PlayView({
               {feedback && (
                 <div className={`feedback-box feedback-shake ${feedback.type === 'no_match' ? 'error' : 'info'}`}>
                   {feedback.type === 'did_you_mean' ? (
-                    <div>
+                    <div className="stack-xs">
                       <strong>Quis dizer…?</strong>
                       <div className="suggestion-pills">
                         {feedback.suggestions.map((sug) => (
@@ -1129,6 +1189,22 @@ export default function PlayView({
                           </button>
                         ))}
                       </div>
+                      {lastRejectedText && (
+                        <div className="row-between" style={{ marginTop: '0.4rem', paddingTop: '0.35rem', borderTop: '1px solid var(--border)' }}>
+                          <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+                            Era mesmo «{lastRejectedText}»?
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={appealing}
+                            onClick={() => handleAppeal(lastRejectedText)}
+                          >
+                            <Flag size={14} />
+                            {appealing ? 'A verificar…' : 'Isso devia contar'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="row-between">
@@ -1137,10 +1213,11 @@ export default function PlayView({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
+                          disabled={appealing}
                           onClick={() => handleAppeal(lastRejectedText)}
                         >
                           <Flag size={14} />
-                          Isso devia contar
+                          {appealing ? 'A verificar…' : 'Isso devia contar'}
                         </button>
                       )}
                     </div>
@@ -1241,10 +1318,11 @@ export default function PlayView({
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={appealing}
                     onClick={() => handleAppeal(currentReveal.submittedText)}
                   >
                     <Flag size={14} />
-                    Isso devia contar
+                    {appealing ? 'A verificar…' : 'Isso devia contar'}
                   </button>
                 </div>
               )}

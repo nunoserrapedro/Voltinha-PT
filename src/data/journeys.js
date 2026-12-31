@@ -77,10 +77,9 @@ const RAW_SEED_JOURNEYS = [
       {
         category: 'Geografia',
         prompt: 'Diz uma ilha habitada dos Açores ou da Madeira',
-        ruleNote: 'Uma das 11 ilhas habitadas dos dois arquipélagos portugueses.',
+        ruleNote: 'As 11 ilhas habitadas dos Açores e da Madeira (e também as Ilhas Selvagens, com presença permanente de vigilantes da natureza).',
         nearMisses: [
-          { text: 'Ilhas Desertas', aliases: ['desertas', 'deserta grande'], reason: 'Reserva natural sem população residente — só contam as 11 ilhas habitadas.' },
-          { text: 'Ilhas Selvagens', aliases: ['selvagens', 'selvagem grande'], reason: 'Apenas vigilantes da natureza temporários — tenta uma das 11 ilhas habitadas!' },
+          { text: 'Ilhas Desertas', aliases: ['desertas', 'deserta grande'], reason: 'Reserva natural sem população residente — tenta uma das ilhas habitadas dos Açores ou da Madeira.' },
           { text: 'Berlengas', aliases: ['berlenga', 'berlenga grande'], reason: 'Fica junto a Peniche no continente, não nos Açores nem na Madeira.' },
         ],
         answers: [
@@ -95,6 +94,7 @@ const RAW_SEED_JOURNEYS = [
           { name: 'Flores', aliases: ['ilha das flores'], km: 75 },
           { name: 'Graciosa', aliases: ['ilha graciosa'], km: 75 },
           { name: 'Corvo', aliases: ['ilha do corvo'], km: 100 },
+          { name: 'Ilhas Selvagens', aliases: ['selvagens', 'selvagem grande', 'selvagem pequena', 'ilha selvagem grande'], km: 100 },
         ],
       },
       {

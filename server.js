@@ -65,6 +65,31 @@ async function verifyAppCheckRequest(req) {
   }
 }
 
+const guestLiveAiWindows = new Map();
+const GUEST_LIVE_AI_WINDOW_MS = 15 * 60 * 1000;
+const GUEST_LIVE_AI_MAX_PER_WINDOW = 30;
+
+function allowGuestLiveAi(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || 'anon')
+    .split(',')[0]
+    .trim()
+    .slice(0, 48);
+  const now = Date.now();
+  const prev = guestLiveAiWindows.get(ip) || [];
+  const recent = prev.filter((ts) => now - ts < GUEST_LIVE_AI_WINDOW_MS);
+  if (recent.length >= GUEST_LIVE_AI_MAX_PER_WINDOW) {
+    guestLiveAiWindows.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  if (guestLiveAiWindows.size > 4000) {
+    const oldestKey = guestLiveAiWindows.keys().next().value;
+    if (oldestKey) guestLiveAiWindows.delete(oldestKey);
+  }
+  guestLiveAiWindows.set(ip, recent);
+  return true;
+}
+
 const ADMIN_EMAILS = new Set(['nunoserrapedro@gmail.com', 'pedropalmafelix@gmail.com']);
 const TODAY_JOURNEY_ID = '008';
 const PERCENT_THRESHOLD = 30;
@@ -672,7 +697,7 @@ function randomCode(len = 5) {
 
 // Seed journeys into Firestore Enterprise (idempotent)
 let seededPromise = null;
-const SEED_VERSION = 24;
+const SEED_VERSION = 25;
 const DYNAMIC_PRIOR_WEIGHT = 25; // Curated anchor strong enough to avoid small-sample Lince inflation
 const MAX_SEEDED_LYNX_PER_QUESTION = 2; // Keep at most 2 deepest seeded 100 km answers per question (~84% less Lince inflation)
 const CURATED_KM_PRIOR_PERCENTILE = {
@@ -819,10 +844,126 @@ function mergeSeedQuestions(existingQuestions = [], seedQuestions = []) {
 
     return {
       ...eq,
+      ruleNote: sq.ruleNote || eq.ruleNote || '',
       answers: mergedAnswers,
       nearMisses: sq.nearMisses || eq.nearMisses || [],
     };
   });
+}
+
+function propagateAnswerToSimilarJourneys(sourceJourneyId, question, newAnswer) {
+  const targetTopic = question?.topicTag ? String(question.topicTag).trim() : '';
+  const targetPrompt = normalizePt(question?.prompt || '');
+  if (!targetTopic && !targetPrompt) return;
+
+  db.collection('journeys')
+    .get()
+    .then(async (allSnap) => {
+      const batch = db.batch();
+      let count = 0;
+      for (const docSnap of allSnap.docs) {
+        if (docSnap.id === String(sourceJourneyId)) continue;
+        const other = docSnap.data();
+        const oqs = Array.isArray(other.questions) ? [...other.questions] : [];
+        let changed = false;
+        for (let i = 0; i < oqs.length; i++) {
+          const oq = oqs[i];
+          if (
+            (targetTopic && oq?.topicTag === targetTopic) ||
+            (targetPrompt && normalizePt(oq?.prompt || '') === targetPrompt)
+          ) {
+            if (matchAnswer(oq, newAnswer.name, { relaxedSpelling: Boolean(other.isSub15) }).status !== 'matched') {
+              oqs[i] = { ...oq, answers: [...(oq.answers || []), newAnswer] };
+              changed = true;
+              count++;
+            }
+          }
+        }
+        if (changed) batch.update(docSnap.ref, { questions: oqs });
+      }
+      if (count > 0) {
+        await batch.commit();
+        invalidateJourneysCache();
+      }
+    })
+    .catch(() => {});
+}
+
+async function creditUserRunRetroactively({
+  ownerId,
+  journeyId,
+  qIdx,
+  canonicalName,
+  submittedText,
+  km,
+  animal,
+}) {
+  if (!ownerId || String(ownerId).startsWith('guest_')) return { credited: false, delta: 0 };
+  const runRef = db.collection('journeyRuns').doc(`${ownerId}_${journeyId}`);
+  const runSnap = await runRef.get();
+  if (!runSnap.exists) return { credited: false, delta: 0 };
+
+  const run = runSnap.data();
+  const answers = Array.isArray(run.answers) ? [...run.answers] : [];
+  const targetIdx = answers.findIndex((a) => Number(a?.questionIndex) === Number(qIdx));
+  const resolvedIdx = targetIdx >= 0 ? targetIdx : Number(qIdx);
+  const prevAns = answers[resolvedIdx];
+  const prevKm = Number(prevAns?.km) || 0;
+  if (km <= prevKm) return { credited: false, delta: 0 };
+
+  const delta = km - prevKm;
+  answers[resolvedIdx] = {
+    ...(prevAns || {}),
+    questionIndex: Number(qIdx),
+    canonicalName,
+    answerText: submittedText || prevAns?.answerText || canonicalName,
+    km,
+    animalId: animal?.id || getAnimalForKm(km).id,
+    matched: true,
+    retroactive: true,
+  };
+  await runRef.update({ answers, totalKm: (Number(run.totalKm) || 0) + delta });
+
+  const profileRef = db.collection('userProfiles').doc(ownerId);
+  const pSnap = await profileRef.get();
+  if (pSnap.exists) {
+    await profileRef.update({ totalKm: (Number(pSnap.data().totalKm) || 0) + delta });
+  }
+
+  if (run.isDaily && !run.timerOff) {
+    const lbRef = db.collection('leaderboardEntries').doc(ownerId);
+    const lbSnap = await lbRef.get();
+    if (lbSnap.exists) {
+      const lb = lbSnap.data();
+      const lbPatch = {
+        allTimeKm: (Number(lb.allTimeKm) || 0) + delta,
+        updatedAt: new Date().toISOString(),
+      };
+      if (lb.todayDate && run.dateStr && lb.todayDate === run.dateStr) {
+        lbPatch.todayKm = (Number(lb.todayKm) || 0) + delta;
+      }
+      if (lb.weekKey && run.dateStr && lb.weekKey === getWeekKey(run.dateStr)) {
+        lbPatch.weekKm = (Number(lb.weekKm) || 0) + delta;
+      }
+      if (lb.monthKey && run.dateStr && lb.monthKey === getMonthKey(run.dateStr)) {
+        lbPatch.monthKm = (Number(lb.monthKm) || 0) + delta;
+      }
+      await lbRef.update(lbPatch).catch(() => {});
+    }
+  }
+
+  const memSnap = await db.collection('leagueMembers').where('ownerId', '==', ownerId).get();
+  for (const mDoc of memSnap.docs) {
+    const m = mDoc.data();
+    await mDoc.ref.update({
+      allTimeKm: (Number(m.allTimeKm) || 0) + delta,
+      weekKm: (Number(m.weekKm) || 0) + delta,
+      monthKm: (Number(m.monthKm) || 0) + delta,
+      todayKm: m.todayDate && run.dateStr && m.todayDate === run.dateStr ? (Number(m.todayKm) || 0) + delta : Number(m.todayKm) || 0,
+    });
+  }
+
+  return { credited: true, delta };
 }
 
 async function ensureSeeded() {
@@ -1303,10 +1444,12 @@ app.post('/api/journeys/:id/check', optionalAuth, async (req, res) => {
         !/^\d+$/.test(key) &&
         !/(.)\1{3,}/.test(key);
 
-      // 1. Live AI Judge fallback (~450-800ms, cached) — protected by Firebase App Check (or signed-in Firebase Auth)
+      // 1. Live AI Judge fallback (~500-900ms, + Google Search verification when uncertain)
+      // Allowed for signed-in users, App Check verified clients, or guests within per-IP rate limit
       if (isLiveAiCandidate) {
         const appCheck = req.user ? { ok: true } : await verifyAppCheckRequest(req);
-        const aiRes = appCheck.ok
+        const canRunLiveAi = Boolean(req.user) || appCheck.ok || allowGuestLiveAi(req);
+        const aiRes = canRunLiveAi
           ? await judgeDailyAnswerLive({
               prompt: question.prompt,
               ruleNote: question.ruleNote || '',
@@ -1344,6 +1487,7 @@ app.post('/api/journeys/:id/check', optionalAuth, async (req, res) => {
                 return { ...qItem, answers: updatedAns };
               });
               ref.update({ questions: updatedQuestions }).catch(() => {});
+              invalidateJourneysCache();
             }
           } else {
             // Brand-new valid rare answer: persist to this journey + propagate asynchronously
@@ -1361,39 +1505,8 @@ app.post('/api/journeys/:id/check', optionalAuth, async (req, res) => {
                 : qItem
             );
             await ref.update({ questions: updatedQuestions }).catch(() => {});
-
-            const targetTopic = question.topicTag ? String(question.topicTag).trim() : '';
-            const targetPrompt = normalizePt(question.prompt || '');
-            if (targetTopic || targetPrompt) {
-              db.collection('journeys')
-                .get()
-                .then(async (allSnap) => {
-                  const batch = db.batch();
-                  let count = 0;
-                  for (const docSnap of allSnap.docs) {
-                    if (docSnap.id === String(req.params.id)) continue;
-                    const other = docSnap.data();
-                    const oqs = Array.isArray(other.questions) ? [...other.questions] : [];
-                    let changed = false;
-                    for (let i = 0; i < oqs.length; i++) {
-                      const oq = oqs[i];
-                      if (
-                        (targetTopic && oq?.topicTag === targetTopic) ||
-                        (targetPrompt && normalizePt(oq?.prompt || '') === targetPrompt)
-                      ) {
-                        if (matchAnswer(oq, canonical, { relaxedSpelling: Boolean(other.isSub15) }).status !== 'matched') {
-                          oqs[i] = { ...oq, answers: [...(oq.answers || []), newAnswer] };
-                          changed = true;
-                          count++;
-                        }
-                      }
-                    }
-                    if (changed) batch.update(docSnap.ref, { questions: oqs });
-                  }
-                  if (count > 0) await batch.commit();
-                })
-                .catch(() => {});
-            }
+            invalidateJourneysCache();
+            propagateAnswerToSimilarJourneys(req.params.id, question, newAnswer);
 
             db.collection('radarLearningLog')
               .add({
@@ -4045,7 +4158,49 @@ app.post('/api/group-live/:code/answer', optionalAuth, async (req, res) => {
     const rawAnswer = String(req.body?.answer || '').trim().slice(0, 80);
 
     if (!isPass) {
-      const result = matchAnswer(question, rawAnswer, { relaxedSpelling: Boolean(journey.isSub15) });
+      let result = matchAnswer(question, rawAnswer, { relaxedSpelling: Boolean(journey.isSub15) });
+      if (result.status === 'no_match') {
+        const key = normalizePt(rawAnswer);
+        const isAiCandidate =
+          key && key.length >= 2 && key.length <= 52 && !/^\d+$/.test(key) && !/(.)\1{3,}/.test(key);
+        if (isAiCandidate && (req.user || allowGuestLiveAi(req))) {
+          const aiRes = await judgeDailyAnswerLive({
+            prompt: question.prompt,
+            ruleNote: question.ruleNote || '',
+            category: question.category || '',
+            existingSample: (question.answers || []).slice(0, 10).map((a) => a.name),
+            submittedText: rawAnswer,
+            isSub15: Boolean(journey.isSub15),
+          });
+          if (aiRes?.evaluated && aiRes?.valid && aiRes.canonicalName) {
+            const canonical = aiRes.canonicalName;
+            const existingMatch = matchAnswer(question, canonical, {
+              relaxedSpelling: Boolean(journey.isSub15),
+            });
+            if (existingMatch.status === 'matched' && existingMatch.answer) {
+              result = existingMatch;
+            } else {
+              const newAnswer = {
+                name: canonical,
+                ...(key !== normalizePt(canonical) ? { aliases: [rawAnswer] } : {}),
+                km: aiRes.km || 75,
+                addedViaAIJudge: true,
+                approvedAt: new Date().toISOString(),
+              };
+              result = { status: 'matched', answer: newAnswer };
+              if (journey?.id) {
+                const jRef = db.collection('journeys').doc(String(journey.id));
+                const updatedQs = (journey.questions || []).map((qItem, idx) =>
+                  idx === qIdx ? { ...qItem, answers: [...(qItem.answers || []), newAnswer] } : qItem
+                );
+                jRef.update({ questions: updatedQs }).catch(() => {});
+                invalidateJourneysCache();
+                propagateAnswerToSimilarJourneys(journey.id, question, newAnswer);
+              }
+            }
+          }
+        }
+      }
       if (result.status !== 'matched') {
         return res.json({
           checkStatus: result.status,
@@ -4691,7 +4846,7 @@ app.post('/api/garage/avatar', optionalAuth, async (req, res) => {
   }
 });
 
-// Submit "Isso devia contar" appeal — powered by Real-Time AI Judge (Wikipedia + Vertex AI Gemini Flash)
+// Submit "Isso devia contar" appeal — powered by Real-Time AI Judge (Google Search + Wikipedia + Vertex AI Gemini Flash)
 // Open to both signed-in users and guests (rate-limited by input sanity).
 app.post('/api/appeals', optionalAuth, async (req, res) => {
   try {
@@ -4715,14 +4870,63 @@ app.post('/api/appeals', optionalAuth, async (req, res) => {
       return res.status(404).json({ error: 'Pergunta não encontrada.' });
     }
 
+    const buildApprovedPayload = async ({ finalName, baseKm, answerObj, aiApproved = false, customMsg = '' }) => {
+      const counts = journey.answerCounts?.[String(qIdx)] || {};
+      const otherCount = counts[finalName] || 0;
+      const dyn = computeDynamicKm(baseKm, otherCount, counts);
+      const animal = getAnimalForKm(dyn.km);
+      const totalPlayers = journey.totalPlayers || 0;
+      const percent =
+        totalPlayers >= PERCENT_THRESHOLD
+          ? Number((((otherCount + 1) / (totalPlayers + 1)) * 100).toFixed(1))
+          : null;
+
+      // If this signed-in user already finished the journey, credit their saved run immediately too
+      let retro = { credited: false, delta: 0 };
+      if (req.user?.uid) {
+        retro = await creditUserRunRetroactively({
+          ownerId: req.user.uid,
+          journeyId: String(journeyId),
+          qIdx,
+          canonicalName: finalName,
+          submittedText: text,
+          km: dyn.km,
+          animal,
+        }).catch(() => ({ credited: false, delta: 0 }));
+      }
+
+      return {
+        instantApproved: true,
+        aiApproved,
+        canonicalName: finalName,
+        km: dyn.km,
+        kmSeal: signKmSeal(String(journeyId), qIdx, finalName, dyn.km),
+        isDynamicKm: dyn.isDynamic,
+        animal,
+        otherCount,
+        totalPlayers,
+        percent,
+        percentThreshold: PERCENT_THRESHOLD,
+        retroactiveCredited: retro.credited,
+        answer: answerObj || { name: finalName, km: dyn.km },
+        message:
+          customMsg ||
+          `🤖 Aprovado pelo Juiz IA! "${finalName}" contou (+${dyn.km} km)!`,
+      };
+    };
+
     // 1. Instant check: if it already matches now (e.g. recently approved)
     const instant = matchAnswer(q, text, { relaxedSpelling: Boolean(journey.isSub15) });
     if (instant.status === 'matched') {
-      return res.json({
-        instantApproved: true,
-        message: `"${instant.answer.name}" já está na lista (+${instant.answer.km} km)!`,
-        answer: instant.answer,
+      const baseKm = getCalibratedCuratedKm(q, instant.answer);
+      const payload = await buildApprovedPayload({
+        finalName: instant.answer.name,
+        baseKm,
+        answerObj: instant.answer,
+        aiApproved: false,
+        customMsg: `"${instant.answer.name}" já está na lista (+${baseKm} km) — pontos atribuídos!`,
       });
+      return res.json(payload);
     }
     if (instant.status === 'near_miss' || instant.status === 'disambiguate') {
       return res.json({
@@ -4731,7 +4935,7 @@ app.post('/api/appeals', optionalAuth, async (req, res) => {
       });
     }
 
-    // 2. Real-Time AI Judge (Wikipedia grounding + Vertex AI Gemini Flash)
+    // 2. Real-Time AI Judge (Google Search + Wikipedia grounding + Vertex AI Gemini Flash)
     const aiVerdict = await judgeAnswerWithAI({
       prompt: q.prompt,
       ruleNote: q.ruleNote || '',
@@ -4743,56 +4947,48 @@ app.post('/api/appeals', optionalAuth, async (req, res) => {
 
     if (aiVerdict.evaluated && aiVerdict.valid) {
       const canonical = aiVerdict.canonicalName || text.charAt(0).toUpperCase() + text.slice(1);
-      const km = aiVerdict.km || 75;
-      const aliases =
-        normalizePt(text) !== normalizePt(canonical) ? [text] : [];
-      const newAnswer = {
-        name: canonical,
-        ...(aliases.length > 0 ? { aliases } : {}),
-        km,
-        addedViaAIJudge: true,
-        approvedAt: new Date().toISOString(),
-      };
+      const existingMatch = matchAnswer(q, canonical, { relaxedSpelling: Boolean(journey.isSub15) });
+      const textNorm = normalizePt(text);
 
-      const updatedQuestions = [...journey.questions];
-      updatedQuestions[qIdx] = {
-        ...q,
-        answers: [...(q.answers || []), newAnswer],
-      };
-      await journeyRef.update({ questions: updatedQuestions });
+      let finalName = canonical;
+      let baseKm = aiVerdict.km || 75;
+      let answerObj = null;
 
-      // Propagate to other journeys with same topicTag or prompt (best-effort async)
-      const targetTopic = q.topicTag ? String(q.topicTag).trim() : '';
-      const targetPrompt = normalizePt(q.prompt || '');
-      if (targetTopic || targetPrompt) {
-        db.collection('journeys')
-          .get()
-          .then(async (snap) => {
-            const batch = db.batch();
-            let count = 0;
-            for (const doc of snap.docs) {
-              if (doc.id === String(journeyId)) continue;
-              const other = doc.data();
-              const oqs = Array.isArray(other.questions) ? [...other.questions] : [];
-              let changed = false;
-              for (let i = 0; i < oqs.length; i++) {
-                const oq = oqs[i];
-                if (
-                  (targetTopic && oq?.topicTag === targetTopic) ||
-                  (targetPrompt && normalizePt(oq?.prompt || '') === targetPrompt)
-                ) {
-                  if (matchAnswer(oq, canonical, { relaxedSpelling: Boolean(other.isSub15) }).status !== 'matched') {
-                    oqs[i] = { ...oq, answers: [...(oq.answers || []), newAnswer] };
-                    changed = true;
-                    count++;
-                  }
-                }
-              }
-              if (changed) batch.update(doc.ref, { questions: oqs });
-            }
-            if (count > 0) await batch.commit();
-          })
-          .catch(() => {});
+      if (existingMatch.status === 'matched' && existingMatch.answer) {
+        finalName = existingMatch.answer.name;
+        baseKm = getCalibratedCuratedKm(q, existingMatch.answer);
+        answerObj = existingMatch.answer;
+        if (textNorm && textNorm !== normalizePt(finalName)) {
+          const updatedQuestions = [...journey.questions];
+          const updatedAns = (q.answers || []).map((a) => {
+            if (a.name !== finalName) return a;
+            const existingAliases = Array.isArray(a.aliases) ? a.aliases : [];
+            if (existingAliases.some((al) => normalizePt(al) === textNorm)) return a;
+            return { ...a, aliases: [...existingAliases, text] };
+          });
+          updatedQuestions[qIdx] = { ...q, answers: updatedAns };
+          await journeyRef.update({ questions: updatedQuestions });
+          invalidateJourneysCache();
+        }
+      } else {
+        const aliases = textNorm !== normalizePt(canonical) ? [text] : [];
+        const newAnswer = {
+          name: canonical,
+          ...(aliases.length > 0 ? { aliases } : {}),
+          km: baseKm,
+          addedViaAIJudge: true,
+          approvedAt: new Date().toISOString(),
+        };
+        answerObj = newAnswer;
+
+        const updatedQuestions = [...journey.questions];
+        updatedQuestions[qIdx] = {
+          ...q,
+          answers: [...(q.answers || []), newAnswer],
+        };
+        await journeyRef.update({ questions: updatedQuestions });
+        invalidateJourneysCache();
+        propagateAnswerToSimilarJourneys(journeyId, q, newAnswer);
       }
 
       db.collection('radarLearningLog')
@@ -4801,21 +4997,22 @@ app.post('/api/appeals', optionalAuth, async (req, res) => {
           qIdx,
           topicTag: q.topicTag || null,
           prompt: q.prompt || '',
-          text: canonical,
+          text: finalName,
           submittedText: text,
           action: 'ai_approved',
-          km,
+          km: baseKm,
           reason: aiVerdict.reason || '',
           createdAt: new Date().toISOString(),
         })
         .catch(() => {});
 
-      return res.json({
-        instantApproved: true,
+      const payload = await buildApprovedPayload({
+        finalName,
+        baseKm,
+        answerObj,
         aiApproved: true,
-        answer: newAnswer,
-        message: `🤖 Aprovado pelo Juiz IA! "${canonical}" entrou na lista (+${km} km) — tenta outra vez agora!`,
       });
+      return res.json(payload);
     }
 
     // 3. Fallback: queue for human Admin review / Radar
@@ -4938,7 +5135,7 @@ app.post('/api/curator/appeals/:appealId/review', requireAuth, requireAdmin, asy
     const finalName = String(canonicalName || appeal.submittedText).trim();
     const animal = getAnimalForKm(validKm);
 
-    // 1. Add answer to the journey in Firestore
+    // 1. Add answer (or alias) to the journey in Firestore & propagate to similar questions
     const journeyRef = db.collection('journeys').doc(appeal.journeyId);
     const journeySnap = await journeyRef.get();
     if (journeySnap.exists) {
@@ -4946,76 +5143,49 @@ app.post('/api/curator/appeals/:appealId/review', requireAuth, requireAdmin, asy
       const questions = [...(j.questions || [])];
       const q = questions[appeal.questionIndex];
       if (q) {
-        const exists = (q.answers || []).some((a) => normalizePt(a.name) === normalizePt(finalName));
-        if (!exists) {
-          q.answers = [...(q.answers || []), { name: finalName, aliases: [appeal.submittedText], km: validKm }];
+        const finalNorm = normalizePt(finalName);
+        const subNorm = normalizePt(appeal.submittedText || '');
+        const existingIdx = (q.answers || []).findIndex((a) => normalizePt(a.name) === finalNorm);
+        if (existingIdx >= 0) {
+          const target = q.answers[existingIdx];
+          const existingAliases = Array.isArray(target.aliases) ? target.aliases : [];
+          if (subNorm && subNorm !== finalNorm && !existingAliases.some((al) => normalizePt(al) === subNorm)) {
+            const updatedAnswers = [...q.answers];
+            updatedAnswers[existingIdx] = { ...target, aliases: [...existingAliases, appeal.submittedText] };
+            questions[appeal.questionIndex] = { ...q, answers: updatedAnswers };
+            await journeyRef.update({ questions });
+            invalidateJourneysCache();
+          }
+        } else {
+          const newAnswer = {
+            name: finalName,
+            ...(subNorm && subNorm !== finalNorm ? { aliases: [appeal.submittedText] } : {}),
+            km: validKm,
+            addedViaAppeal: true,
+            curatorApproved: true,
+            approvedAt: new Date().toISOString(),
+          };
+          questions[appeal.questionIndex] = {
+            ...q,
+            answers: [...(q.answers || []), newAnswer],
+          };
           await journeyRef.update({ questions });
+          invalidateJourneysCache();
+          propagateAnswerToSimilarJourneys(appeal.journeyId, q, newAnswer);
         }
       }
     }
 
     // 2. Retroactively credit km to the player's run if it improves their score
-    const runRef = db.collection('journeyRuns').doc(`${appeal.ownerId}_${appeal.journeyId}`);
-    const runSnap = await runRef.get();
-    if (runSnap.exists) {
-      const run = runSnap.data();
-      const answers = [...(run.answers || [])];
-      const prevAns = answers[appeal.questionIndex];
-      const prevKm = prevAns?.km || 0;
-      if (validKm > prevKm) {
-        const delta = validKm - prevKm;
-        answers[appeal.questionIndex] = {
-          ...(prevAns || {}),
-          questionIndex: appeal.questionIndex,
-          canonicalName: finalName,
-          answerText: appeal.submittedText,
-          km: validKm,
-          animalId: animal.id,
-          matched: true,
-          retroactive: true,
-        };
-        await runRef.update({ answers, totalKm: (run.totalKm || 0) + delta });
-
-        const profileRef = db.collection('userProfiles').doc(appeal.ownerId);
-        const pSnap = await profileRef.get();
-        if (pSnap.exists) {
-          await profileRef.update({ totalKm: (pSnap.data().totalKm || 0) + delta });
-        }
-
-        if (run.isDaily && !run.timerOff) {
-          const lbRef = db.collection('leaderboardEntries').doc(appeal.ownerId);
-          const lbSnap = await lbRef.get();
-          if (lbSnap.exists) {
-            const lb = lbSnap.data();
-            const lbPatch = {
-              allTimeKm: (lb.allTimeKm || 0) + delta,
-              updatedAt: new Date().toISOString(),
-            };
-            if (lb.todayDate && lb.todayDate === run.dateStr) {
-              lbPatch.todayKm = (lb.todayKm || 0) + delta;
-            }
-            if (lb.weekKey && run.dateStr && lb.weekKey === getWeekKey(run.dateStr)) {
-              lbPatch.weekKm = (lb.weekKm || 0) + delta;
-            }
-            if (lb.monthKey && run.dateStr && lb.monthKey === getMonthKey(run.dateStr)) {
-              lbPatch.monthKm = (lb.monthKm || 0) + delta;
-            }
-            await lbRef.update(lbPatch).catch(() => {});
-          }
-        }
-
-        const memSnap = await db.collection('leagueMembers').where('ownerId', '==', appeal.ownerId).get();
-        for (const mDoc of memSnap.docs) {
-          const m = mDoc.data();
-          await mDoc.ref.update({
-            allTimeKm: (m.allTimeKm || 0) + delta,
-            weekKm: (m.weekKm || 0) + delta,
-            monthKm: (m.monthKm || 0) + delta,
-            todayKm: m.todayDate === run.dateStr ? (m.todayKm || 0) + delta : m.todayKm || 0,
-          });
-        }
-      }
-    }
+    await creditUserRunRetroactively({
+      ownerId: appeal.ownerId,
+      journeyId: appeal.journeyId,
+      qIdx: appeal.questionIndex,
+      canonicalName: finalName,
+      submittedText: appeal.submittedText,
+      km: validKm,
+      animal,
+    });
 
     await appealRef.update({
       status: 'approved',
@@ -7031,7 +7201,14 @@ app.post('/api/curator/missed-answers/resolve', requireAuth, requireAdmin, async
       if (evalRes.status === 'did_you_mean' && Array.isArray(evalRes.suggestions) && evalRes.suggestions.length === 1) {
         const targetName = evalRes.suggestions[0];
         const targetIdx = existingAnswers.findIndex((a) => a.name === targetName);
-        if (targetIdx >= 0 && levenshtein(normalizePt(canonical), normalizePt(targetName)) <= 1) {
+        const normCanon = normalizePt(canonical);
+        const normTarget = normalizePt(targetName);
+        if (
+          targetIdx >= 0 &&
+          normCanon.length >= 6 &&
+          normCanon[0] === normTarget[0] &&
+          levenshtein(normCanon, normTarget) <= 1
+        ) {
           const targetAns = existingAnswers[targetIdx];
           const aliasSet = new Set([...(targetAns.aliases || []), canonical, ...rawKeys.filter(Boolean)]);
           aliasSet.delete(targetAns.name);
